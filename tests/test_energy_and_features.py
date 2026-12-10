@@ -1,0 +1,133 @@
+"""Unit tests for native energy metering, Wh charge limits, and countdowns."""
+
+from __future__ import annotations
+
+import pytest
+from cuktech_ble.energy import (
+    CHARGE_LIMIT_MODE_ALWAYS,
+    CHARGE_LIMIT_MODE_ONCE,
+    EnergyManager,
+)
+from cuktech_ble.ports import PortInfo
+
+
+def _port(port: str, *, power_w: float, in_use: bool | None = None) -> PortInfo:
+    active = power_w > 0 if in_use is None else in_use
+    voltage = 20.0 if active else 0.0
+    current = round(power_w / voltage, 2) if active and voltage else 0.0
+    return PortInfo(
+        port=port,
+        raw_uint32_le=0,
+        in_use=active,
+        protocol_code=0x0A if active else 0,
+        protocol_name="pd_fixed" if active else "idle",
+        voltage_v=voltage,
+        current_a=current,
+        power_w=power_w if active else 0.0,
+    )
+
+
+def test_trapezoidal_energy_integration_and_total_kwh() -> None:
+    mgr = EnergyManager(max_gap_s=60.0, charge_end_debounce_s=5.0)
+    snaps, total_kwh, shutoff, events = mgr.update({"c1": _port("c1", power_w=60.0)}, 0.0)
+    assert snaps["c1"].is_charging is True
+    assert snaps["c1"].session_wh == 0.0
+    assert total_kwh == 0.0
+    assert not shutoff
+    assert not events
+
+    snaps, total_kwh, shutoff, events = mgr.update({"c1": _port("c1", power_w=60.0)}, 36.0)
+    assert snaps["c1"].session_wh == pytest.approx(0.60, abs=0.01)
+    assert snaps["c1"].total_kwh == pytest.approx(0.0006, abs=0.0001)
+    assert total_kwh == pytest.approx(0.0006, abs=0.0001)
+
+    snaps, total_kwh, _, _ = mgr.update({"c1": _port("c1", power_w=60.0)}, 400.0)
+    assert snaps["c1"].session_wh == pytest.approx(0.60, abs=0.01)
+    assert total_kwh == pytest.approx(0.0006, abs=0.0001)
+
+
+def test_charge_end_debounce_ignores_brief_dips_and_emits_on_idle() -> None:
+    mgr = EnergyManager(max_gap_s=60.0, charge_end_debounce_s=5.0)
+    mgr.update({"c1": _port("c1", power_w=45.0)}, 0.0)
+    mgr.update({"c1": _port("c1", power_w=45.0)}, 36.0)
+
+    snaps, _, _, events = mgr.update({"c1": _port("c1", power_w=0.0)}, 38.0)
+    assert snaps["c1"].is_charging is True
+    assert not events
+
+    snaps, _, _, events = mgr.update({"c1": _port("c1", power_w=45.0)}, 40.0)
+    assert snaps["c1"].is_charging is True
+    assert snaps["c1"].session_wh > 0.4
+    assert not events
+
+    mgr.update({"c1": _port("c1", power_w=0.0)}, 50.0)
+    snaps, _, _, events = mgr.update({"c1": _port("c1", power_w=0.0)}, 56.0)
+    assert snaps["c1"].is_charging is False
+    assert snaps["c1"].session_wh > 0.4
+    assert len(events) == 1
+    assert events[0].event_type == "charge_end"
+    assert events[0].port == "c1"
+    assert events[0].data["peak_power_w"] == 45.0
+
+    snaps, _, _, events = mgr.update({"c1": _port("c1", power_w=30.0)}, 100.0)
+    assert snaps["c1"].is_charging is True
+    assert snaps["c1"].session_wh == 0.0
+    assert snaps["c1"].peak_power_w == 30.0
+
+
+def test_charge_limit_once_mode_triggers_shutoff_and_clears() -> None:
+    mgr = EnergyManager(max_gap_s=60.0, charge_end_debounce_s=5.0)
+    mgr.set_limit("c1", 1.0)
+    mgr.set_limit_mode("c1", CHARGE_LIMIT_MODE_ONCE)
+
+    mgr.update({"c1": _port("c1", power_w=100.0)}, 0.0)
+    snaps, _, shutoff, events = mgr.update({"c1": _port("c1", power_w=100.0)}, 36.0)
+
+    assert shutoff == ["c1"]
+    assert len(events) == 1
+    assert events[0].event_type == "limit_reached"
+    assert events[0].data["limit_wh"] == 1.0
+    assert snaps["c1"].limit_wh == 0.0
+    assert snaps["c1"].limit_triggered is True
+
+
+def test_charge_limit_always_mode_stays_armed_for_next_session() -> None:
+    mgr = EnergyManager(max_gap_s=60.0, charge_end_debounce_s=5.0)
+    mgr.set_limit("c2", 1.0)
+    mgr.set_limit_mode("c2", CHARGE_LIMIT_MODE_ALWAYS)
+
+    mgr.update({"c2": _port("c2", power_w=100.0)}, 0.0)
+    snaps, _, shutoff, events = mgr.update({"c2": _port("c2", power_w=100.0)}, 36.0)
+    assert shutoff == ["c2"]
+    assert snaps["c2"].limit_wh == 1.0
+
+    _, _, shutoff2, _ = mgr.update({"c2": _port("c2", power_w=100.0)}, 40.0)
+    assert shutoff2 == []
+
+    mgr.update({"c2": _port("c2", power_w=0.0)}, 50.0)
+    mgr.update({"c2": _port("c2", power_w=0.0)}, 60.0)
+    mgr.update({"c2": _port("c2", power_w=100.0)}, 100.0)
+    _, _, shutoff3, _ = mgr.update({"c2": _port("c2", power_w=100.0)}, 136.0)
+    assert shutoff3 == ["c2"]
+
+
+def test_persistence_roundtrip_and_disconnect_safety() -> None:
+    mgr = EnergyManager()
+    mgr.set_limit("a", 25.0)
+    mgr.set_limit_mode("a", CHARGE_LIMIT_MODE_ALWAYS)
+    mgr.update({"a": _port("a", power_w=20.0)}, 0.0)
+    mgr.update({"a": _port("a", power_w=20.0)}, 36.0)
+
+    dumped = mgr.dump_state()
+    restored = EnergyManager()
+    restored.load_state(dumped)
+
+    snaps, total_kwh = restored.snapshots()
+    assert snaps["a"].limit_wh == 25.0
+    assert snaps["a"].limit_mode == CHARGE_LIMIT_MODE_ALWAYS
+    assert total_kwh == pytest.approx(0.0002, abs=0.0001)
+
+    restored.update({"a": _port("a", power_w=20.0)}, 10.0)
+    restored.on_disconnect()
+    snaps_after, _ = restored.update({"a": _port("a", power_w=20.0)}, 40.0)[:2]
+    assert snaps_after["a"].total_kwh == pytest.approx(0.0002, abs=0.0001)
