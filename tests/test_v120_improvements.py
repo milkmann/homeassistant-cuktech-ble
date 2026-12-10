@@ -1,0 +1,372 @@
+"""Unit tests for v1.2.0b1 BLE transport hardening and parity features."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import types
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESCCM
+
+from cuktech_ble.ports import C3_MERGED_STATUS, decode_port_info
+from cuktech_ble.xiaomi.auth import MiSessionKeys
+from cuktech_ble.xiaomi.properties import (
+    ACTION_RESPONSE_METHOD,
+    MiotProtocolError,
+    do_action,
+    encode_do_action,
+    parse_action_response,
+)
+from cuktech_ble.xiaomi.session import (
+    MIOT_NOTIFY_UUID,
+    MiSession,
+    MiSessionError,
+    MiSessionTimeout,
+    mible_v1_nonce,
+)
+
+KEYS = MiSessionKeys(
+    dev_key=bytes.fromhex("00112233445566778899aabbccddeeff"),
+    app_key=bytes.fromhex("ffeeddccbbaa99887766554433221100"),
+    dev_iv=bytes.fromhex("10203040"),
+    app_iv=bytes.fromhex("50607080"),
+)
+
+
+class _FakeClient:
+    def __init__(self) -> None:
+        self.handlers: dict[str, object] = {}
+        self.is_connected = True
+        self.disconnected = False
+
+    async def start_notify(self, uuid: str, callback: object, **_: object) -> None:
+        self.handlers[uuid] = callback
+
+    async def stop_notify(self, uuid: str) -> None:
+        self.handlers.pop(uuid, None)
+
+    async def disconnect(self) -> None:
+        self.disconnected = True
+        self.is_connected = False
+
+    def emit(self, uuid: str, data: bytes) -> None:
+        cb = self.handlers[uuid]
+        cb(uuid, bytearray(data))  # type: ignore[operator]
+
+
+class _FakeAuth:
+    def __init__(self) -> None:
+        self._client = _FakeClient()
+        self._start_kwargs: dict[str, object] = {}
+        self.writes: list[tuple[str, bytes]] = []
+
+    async def _write(self, uuid: str, data: bytes) -> None:
+        self.writes.append((uuid, bytes(data)))
+
+    async def unsubscribe(self) -> None:
+        return None
+
+
+def _inline(plaintext: bytes, counter: int) -> bytes:
+    ciphertext = AESCCM(KEYS.dev_key, tag_length=4).encrypt(
+        mible_v1_nonce(KEYS.dev_iv, counter), plaintext, None
+    )
+    return b"\x00\x00\x02\x00" + counter.to_bytes(2, "little") + ciphertext
+
+
+def _install_ha_stubs(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    """Install minimal Home Assistant stubs to import integration coordinator directly."""
+    root = Path(__file__).resolve().parent.parent
+    if str(root) not in sys.path:
+        monkeypatch.syspath_prepend(str(root))
+
+    ha = types.ModuleType("homeassistant")
+    components = types.ModuleType("homeassistant.components")
+    bluetooth = types.ModuleType("homeassistant.components.bluetooth")
+    bluetooth.async_ble_device_from_address = lambda *a, **kw: None  # type: ignore[attr-defined]
+    config_entries = types.ModuleType("homeassistant.config_entries")
+
+    class _ConfigEntry:
+        def __class_getitem__(cls, _item: object) -> type[_ConfigEntry]:
+            return cls
+
+    config_entries.ConfigEntry = _ConfigEntry  # type: ignore[attr-defined]
+    core = types.ModuleType("homeassistant.core")
+
+    class _HomeAssistant:
+        pass
+
+    core.HomeAssistant = _HomeAssistant  # type: ignore[attr-defined]
+    exceptions = types.ModuleType("homeassistant.exceptions")
+
+    class _ConfigEntryAuthFailed(Exception):
+        pass
+
+    exceptions.ConfigEntryAuthFailed = _ConfigEntryAuthFailed  # type: ignore[attr-defined]
+    helpers = types.ModuleType("homeassistant.helpers")
+    update_coordinator = types.ModuleType("homeassistant.helpers.update_coordinator")
+
+    class _UpdateFailed(Exception):
+        pass
+
+    class _DataUpdateCoordinator:
+        def __class_getitem__(cls, _item: object) -> type[_DataUpdateCoordinator]:
+            return cls
+
+        def __init__(self, hass: object, logger: object, **_: object) -> None:
+            self.hass = hass
+            self.logger = logger
+            self.data = None
+            self._shutdown_requested = False
+
+        def async_set_updated_data(self, data: object) -> None:
+            self.data = data
+
+        def async_set_update_error(self, _err: object) -> None:
+            return None
+
+        async def async_shutdown(self) -> None:
+            self._shutdown_requested = True
+
+    update_coordinator.DataUpdateCoordinator = _DataUpdateCoordinator  # type: ignore[attr-defined]
+    update_coordinator.UpdateFailed = _UpdateFailed  # type: ignore[attr-defined]
+
+    bleak = types.ModuleType("bleak")
+    bleak.BleakClient = object  # type: ignore[attr-defined]
+    bleak_exc = types.ModuleType("bleak.exc")
+
+    class _BleakError(Exception):
+        pass
+
+    bleak_exc.BleakError = _BleakError  # type: ignore[attr-defined]
+    bleak_retry = types.ModuleType("bleak_retry_connector")
+    bleak_retry.establish_connection = lambda *a, **kw: None  # type: ignore[attr-defined]
+
+    pkg = types.ModuleType("custom_components.cuktech_ble")
+    pkg.__path__ = [str(root / "custom_components" / "cuktech_ble")]
+
+    for name, mod in {
+        "homeassistant": ha,
+        "homeassistant.components": components,
+        "homeassistant.components.bluetooth": bluetooth,
+        "homeassistant.config_entries": config_entries,
+        "homeassistant.core": core,
+        "homeassistant.exceptions": exceptions,
+        "homeassistant.helpers": helpers,
+        "homeassistant.helpers.update_coordinator": update_coordinator,
+        "bleak": bleak,
+        "bleak.exc": bleak_exc,
+        "bleak_retry_connector": bleak_retry,
+        "custom_components": types.ModuleType("custom_components"),
+        "custom_components.cuktech_ble": pkg,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+
+    # Clear cached submodules if loaded previously so they bind to stubs cleanly.
+    for mod_name in list(sys.modules):
+        if mod_name.startswith("custom_components.cuktech_ble."):
+            monkeypatch.delitem(sys.modules, mod_name, raising=False)
+
+    import importlib
+
+    return importlib.import_module("custom_components.cuktech_ble.coordinator")
+
+
+def test_encode_parse_and_do_action() -> None:
+    req = encode_do_action(0x0012, 2, 1)
+    assert req == bytes.fromhex("0a 20 12 00 05 01 02 01 00 00")
+
+    resp = bytes.fromhex("0b 20 12 00 06 01 02 01 00 00 00")
+    assert parse_action_response(resp) == [(2, 1, 0)]
+    assert resp[4] == ACTION_RESPONSE_METHOD
+
+    bad_resp = bytes.fromhex("0b 20 12 00 06 01 02 01 00 01 00")
+    with pytest.raises(MiotProtocolError, match="failed with status 0x0001"):
+        asyncio.run(_run_do_action(bad_resp))
+
+    asyncio.run(_run_do_action(resp))
+
+
+async def _run_do_action(reply: bytes) -> None:
+    auth = _FakeAuth()
+    session = MiSession(auth, KEYS, timeout=0.25)
+    await session.subscribe()
+
+    async def fake_send(_ciphertext: bytes, _counter: int) -> None:
+        auth._client.emit(MIOT_NOTIFY_UUID, _inline(reply, 1))
+
+    session._send_encrypted = fake_send  # type: ignore[method-assign]
+    try:
+        await do_action(session, 2, 1, seq=0x0012, timeout=0.2)
+    finally:
+        await session.unsubscribe()
+
+
+def test_session_timeout_is_subclass_and_respects_override() -> None:
+    assert issubclass(MiSessionTimeout, MiSessionError)
+
+    async def run() -> None:
+        auth = _FakeAuth()
+        session = MiSession(auth, KEYS, timeout=5.0)
+        await session.subscribe()
+
+        async def fake_send(_ciphertext: bytes, _counter: int) -> None:
+            return None
+
+        session._send_encrypted = fake_send  # type: ignore[method-assign]
+        try:
+            with pytest.raises(MiSessionTimeout):
+                await session.send_request(
+                    bytes.fromhex("0c 20 10 00 00 01 02 10 00 01 10 0f"),
+                    timeout=0.03,
+                )
+        finally:
+            await session.unsubscribe()
+
+    asyncio.run(run())
+
+
+def test_c3_merged_status_byte_decoded() -> None:
+    # b0 = 0x11 (C3+A merged), b1 = 0x0a (pd_fixed), b2 = 15 (1.5A), b3 = 90 (9.0V)
+    raw = (90 << 24) | (15 << 16) | (0x0A << 8) | C3_MERGED_STATUS
+    info = decode_port_info("c3", raw)
+    assert info.status_byte == C3_MERGED_STATUS
+    assert info.in_use is True
+    assert info.to_dict()["status_byte"] == C3_MERGED_STATUS
+
+
+def test_coordinator_optimistic_write_grace_reconcile_and_timeout_reconnect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coord_mod = _install_ha_stubs(monkeypatch)
+    AD1204UCoordinator = coord_mod.AD1204UCoordinator
+
+    async def run() -> None:
+        created_tasks: list[asyncio.Task[object]] = []
+
+        def _create_bg(coro: object, *, name: str | None = None) -> asyncio.Task[object]:
+            task = asyncio.create_task(coro, name=name)  # type: ignore[arg-type]
+            created_tasks.append(task)
+            return task
+
+        hass = SimpleNamespace(
+            loop=asyncio.get_running_loop(),
+            async_create_background_task=_create_bg,
+        )
+        coord = AD1204UCoordinator(
+            hass,
+            config_entry=SimpleNamespace(entry_id="e1"),
+            address="AA:BB:CC:DD:EE:FF",
+            token=b"\x01" * 12,
+            name="AD1204U",
+            update_interval=30.0,
+            idle_release=0.0,
+            connection_timeout=5.0,
+            bluez_start_notify=False,
+        )
+        fake_client = _FakeClient()
+        fake_session = SimpleNamespace(requires_reauthentication=False)
+        coord._client = fake_client
+        coord._session = fake_session
+        coord._property_values[(2, 0x10)] = coord_mod.PropertyValue(
+            2, 0x10, 0, 0x01, 0x10, 0x0F
+        )
+        coord.data = coord_mod._build_snapshot(coord._property_values)
+
+        monkeypatch.setattr(coord_mod, "WRITE_RECONCILE_DELAY", 0.02)
+        monkeypatch.setattr(coord_mod, "WRITE_RESPONSE_GRACE", 0.02)
+        monkeypatch.setattr(coord_mod, "WRITE_CONFIRM_TIMEOUT", 0.05)
+
+        # Simulate transport-acknowledged write without app response (MiSessionTimeout).
+        async def _timeout_set(*_a: object, **_kw: object) -> None:
+            raise coord_mod.MiSessionTimeout("no 0b20 echo")
+
+        reconcile_mock = AsyncMock(
+            return_value={(2, 0x10): coord_mod.PropertyValue(2, 0x10, 0, 0x01, 0x10, 0x0E)}
+        )
+        monkeypatch.setattr(coord_mod, "set_property", _timeout_set)
+        monkeypatch.setattr(coord_mod, "get_properties", reconcile_mock)
+
+        await coord.async_set_port_power("c1", False)
+        assert coord.data.port_ctl == 0x0E
+        assert fake_client.is_connected is True
+
+        await asyncio.sleep(0.05)
+        reconcile_mock.assert_awaited_once()
+        assert reconcile_mock.await_args.kwargs["tuples"] == ((2, 0x10),)
+
+        # Now verify reconcile timeout triggers clean disconnect.
+        async def _timeout_get(*_a: object, **_kw: object) -> dict[object, object]:
+            raise coord_mod.MiSessionTimeout("reconcile timeout")
+
+        monkeypatch.setattr(coord_mod, "set_property", AsyncMock())
+        monkeypatch.setattr(coord_mod, "get_properties", _timeout_get)
+
+        await coord.async_set_port_power("c1", True)
+        assert coord.data.port_ctl == 0x0F
+        await asyncio.sleep(0.05)
+        assert fake_client.disconnected is True
+
+        for t in created_tasks:
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(*created_tasks, return_exceptions=True)
+
+    asyncio.run(run())
+
+
+def test_coordinator_protocol_gate_and_factory_reset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coord_mod = _install_ha_stubs(monkeypatch)
+    AD1204UCoordinator = coord_mod.AD1204UCoordinator
+
+    async def run() -> None:
+        hass = SimpleNamespace(
+            loop=asyncio.get_running_loop(),
+            async_create_background_task=lambda coro, *, name=None: asyncio.create_task(
+                coro, name=name
+            ),
+        )
+        coord = AD1204UCoordinator(
+            hass,
+            config_entry=SimpleNamespace(entry_id="e1"),
+            address="AA:BB:CC:DD:EE:FF",
+            token=b"\x01" * 12,
+            name="AD1204U",
+            update_interval=30.0,
+            idle_release=0.0,
+            connection_timeout=5.0,
+            bluez_start_notify=False,
+        )
+        coord._client = _FakeClient()
+        coord._session = SimpleNamespace(requires_reauthentication=False)
+        coord._property_values[(2, 0x07)] = coord_mod.PropertyValue(
+            2, 0x07, 0, 0x01, 0x10, 0b111
+        )
+        coord.data = coord_mod._build_snapshot(coord._property_values)
+
+        monkeypatch.setattr(coord_mod, "WRITE_RECONCILE_DELAY", 10.0)
+        set_mock = AsyncMock()
+        monkeypatch.setattr(coord_mod, "set_property", set_mock)
+
+        # Turn off UFCS gate (bit 2): 0b111 -> 0b011
+        await coord.async_set_protocol_gate("ufcs", False)
+        assert coord.data.protocol_ctl == 0b011
+        set_mock.assert_awaited_once()
+        assert set_mock.await_args.args[1:4] == (2, 0x0007, 0b011)
+
+        # Factory reset sends do_action(session, 2, 1) and queues full reconcile
+        action_mock = AsyncMock()
+        monkeypatch.setattr(coord_mod, "do_action", action_mock)
+        await coord.async_factory_reset()
+        action_mock.assert_awaited_once()
+        assert action_mock.await_args.args[1:3] == (2, 1)
+
+        await coord.async_shutdown()
+
+    asyncio.run(run())
