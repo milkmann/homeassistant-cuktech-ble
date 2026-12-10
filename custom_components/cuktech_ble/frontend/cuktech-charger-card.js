@@ -30,7 +30,6 @@ const I18N = {
     screenIdle: "Idle screen off",
     lockOrient: "Lock rotation",
     sceneLabel: "Scene mode",
-    hint: "Tap ON/OFF or TFT port to switch · Tap metrics for graphs · || switches screen",
     langTooltip: "Switch card language (EN / RU / UK)",
     ledTooltip: "Switch charger screen (Ports / Total / Settings)",
   },
@@ -60,7 +59,6 @@ const I18N = {
     screenIdle: "Гасить экран",
     lockOrient: "Блок. поворот",
     sceneLabel: "Режим работы",
-    hint: "ВКЛ/ВЫКЛ или экран — питание · Цифры — графики · || меняет экран блочка",
     langTooltip: "Сменить язык карточки (EN / RU / UK)",
     ledTooltip: "Переключить экран зарядки (Порты / Мощность / Настройки)",
   },
@@ -90,7 +88,6 @@ const I18N = {
     screenIdle: "Гасити екран",
     lockOrient: "Блок. поворот",
     sceneLabel: "Режим роботи",
-    hint: "УВІМК/ВИМК або екран — живлення · Цифри — графіки · || змінює екран блочка",
     langTooltip: "Змінити мову картки (EN / RU / UK)",
     ledTooltip: "Перемкнути екран зарядки (Порти / Потужність / Налаштування)",
   },
@@ -1323,13 +1320,6 @@ const CARD_CSS = `
     border-color: var(--ct-cyan);
   }
 
-  .hint-bar {
-    font-size: 10px;
-    color: #64748b;
-    text-align: center;
-    margin-top: 10px;
-  }
-
   @media (max-width: 480px) {
     ha-card {
       padding: 12px;
@@ -1990,8 +1980,6 @@ class CuktechChargerCard extends HTMLElement {
           </div>
         </div>
       </div>
-
-      <div class="hint-bar" data-el="hint-bar">Tap ON/OFF or TFT port to switch · Tap metrics for graphs · || switches screen</div>
     `;
 
     this.shadowRoot.append(style, card);
@@ -2045,7 +2033,6 @@ class CuktechChargerCard extends HTMLElement {
       btnTmOff: card.querySelector('[data-el="btn-tm-off"]'),
       btnOnce: card.querySelector('[data-el="btn-once"]'),
       btnAlways: card.querySelector('[data-el="btn-always"]'),
-      hintBar: card.querySelector('[data-el="hint-bar"]'),
     };
 
     this._els.langBtn.addEventListener("click", () => this._cycleLang());
@@ -2415,7 +2402,6 @@ class CuktechChargerCard extends HTMLElement {
     this._els.lblHwScene.textContent = t.sceneLabel;
     this._els.valHwScene.textContent = snap.sceneLabel;
 
-    this._els.hintBar.textContent = t.hint;
     this._els.lblProtos.textContent = t.protocolsLabel;
     this._els.lblAutoOff.textContent = t.autoOffLabel;
     this._els.lblLimit.textContent = t.limitLabel;
