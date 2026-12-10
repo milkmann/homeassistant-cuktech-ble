@@ -10,13 +10,14 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import AD1204UConfigEntry
 from .coordinator import AD1204UData
 from .entity import AD1204UEntity
-from .lib.ports import PORTS
+from .lib.ports import C3_MERGED_STATUS, PORTS
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -32,6 +33,11 @@ def _port_in_use(port: str) -> Callable[[AD1204UData], bool | None]:
     return _get
 
 
+def _c3_a_merged(data: AD1204UData) -> bool | None:
+    info = data.ports.get("c3")
+    return None if info is None else info.status_byte == C3_MERGED_STATUS
+
+
 BINARY_SENSORS: tuple[AD1204UBinarySensorDescription, ...] = tuple(
     AD1204UBinarySensorDescription(
         key=f"{port}_in_use",
@@ -41,6 +47,14 @@ BINARY_SENSORS: tuple[AD1204UBinarySensorDescription, ...] = tuple(
         port=port,
     )
     for port in PORTS
+) + (
+    AD1204UBinarySensorDescription(
+        key="c3_a_merged",
+        translation_key="c3_a_merged",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_c3_a_merged,
+        port=None,
+    ),
 )
 
 
