@@ -59,6 +59,7 @@ RX_REPLAY_WINDOW = 64
 EXPECTED_RESPONSE_BYTE4: dict[int, int] = {
     0x00: 0x01,  # OP_SET -> OP_SET_RESP
     0x02: 0x03,  # OP_GET -> OP_GET_RESP
+    0x05: 0x06,  # OP_ACTION -> OP_ACTION_RESP
     0xF0: 0xF0,  # session init echo
 }
 
@@ -106,6 +107,10 @@ class MiotFrame:
 
 class MiSessionError(MiAuthError):
     pass
+
+
+class MiSessionTimeout(MiSessionError):
+    """Timed out waiting for the application response after transport RCV_OK."""
 
 
 class MiSessionReauthenticationRequired(MiSessionError):
@@ -288,11 +293,14 @@ class MiSession:
             )
 
     # ---------------------------------------------------------- frame IO
-    async def send_request(self, plaintext: bytes) -> bytes:
+    async def send_request(
+        self, plaintext: bytes, *, timeout: float | None = None
+    ) -> bytes:
         """Encrypt and send one request, then await its routed response."""
         req_seq = plaintext[2:4] if len(plaintext) >= 4 else b""
         if not req_seq:
             raise MiSessionError("request is missing a sequence number")
+        wait_timeout = self._timeout if timeout is None else timeout
 
         async with self._request_lock:
             if self._closing:
@@ -329,9 +337,9 @@ class MiSession:
                 ct = self.encrypt(plaintext, counter)
                 await self._send_encrypted(ct, counter)
                 try:
-                    return await asyncio.wait_for(response, self._timeout)
+                    return await asyncio.wait_for(response, wait_timeout)
                 except asyncio.TimeoutError as exc:
-                    raise MiSessionError(
+                    raise MiSessionTimeout(
                         f"timeout waiting for MIOT response seq={req_seq.hex()}"
                     ) from exc
             except asyncio.CancelledError as exc:
