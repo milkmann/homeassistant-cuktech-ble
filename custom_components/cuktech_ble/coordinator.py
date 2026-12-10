@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -20,6 +20,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .const import (
+    WRITE_CONFIRM_TIMEOUT,
+    WRITE_RECONCILE_DELAY,
+    WRITE_RESPONSE_GRACE,
+    WRITE_RETRY_DELAY,
+)
 from .lib.energy import EnergyEvent, EnergyManager, PortEnergySnapshot
 from .lib.firmware import FIRMWARE_VERSION_UUID, decode_firmware_version
 from .lib.ports import (
@@ -33,14 +39,16 @@ from .lib.ports import (
 from .lib.xiaomi import MiAuthClient
 from .lib.xiaomi.auth import MiAuthInvalidTokenError
 from .lib.xiaomi.properties import (
+    DEFAULT_READ_TUPLES,
     MiotProtocolError,
     PropertyValue,
+    do_action,
     get_properties,
     parse_notification,
     set_properties,
     set_property,
 )
-from .lib.xiaomi.session import MiSession
+from .lib.xiaomi.session import MiSession, MiSessionTimeout
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,6 +57,7 @@ PORT_COUNTDOWN_PIID: dict[str, int] = {"c1": 9, "c2": 10, "c3": 11, "a": 12}
 PORT_BIT_INDEX: dict[str, int] = {"c1": 0, "c2": 1, "c3": 2, "a": 3}
 
 PROTOCOL_CTL_KEEP_MASK = 0x0808
+PROTOCOL_CTRL_BITS: dict[str, int] = {"scp": 0, "mipps": 1, "ufcs": 2}
 ENERGY_SAVE_INTERVAL_S = 300.0
 
 
@@ -115,6 +124,8 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         self._lock = asyncio.Lock()
         self._idle_task: asyncio.Task[None] | None = None
         self._disconnect_task: asyncio.Task[None] | None = None
+        self._reconcile_keys: set[tuple[int, int]] = set()
+        self._reconcile_task: asyncio.Task[None] | None = None
         self._property_values: dict[tuple[int, int], PropertyValue] = {}
         self._pending_notification_values: dict[tuple[int, int], PropertyValue] = {}
         self._baseline_session: MiSession | None = None
@@ -309,11 +320,28 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
             self._idle_task = None
             if idle_task is not None and idle_task is not asyncio.current_task():
                 idle_task.cancel()
+            reconcile_task = getattr(self, "_reconcile_task", None)
+            self._reconcile_task = None
+            reconcile_keys = getattr(self, "_reconcile_keys", None)
+            if reconcile_keys is not None:
+                reconcile_keys.clear()
+            if (
+                reconcile_task is not None
+                and reconcile_task is not asyncio.current_task()
+            ):
+                reconcile_task.cancel()
             await self._disconnect()
 
         if idle_task is not None and idle_task is not asyncio.current_task():
             with suppress(asyncio.CancelledError):
                 await idle_task
+
+        if (
+            reconcile_task is not None
+            and reconcile_task is not asyncio.current_task()
+        ):
+            with suppress(asyncio.CancelledError):
+                await reconcile_task
 
         disconnect_task = self._disconnect_task
         if (
@@ -465,6 +493,17 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         self._pending_notification_values.clear()
         self._baseline_session = None
         self._notification_publish_pending = False
+        reconcile_keys = getattr(self, "_reconcile_keys", None)
+        if reconcile_keys is not None:
+            reconcile_keys.clear()
+        reconcile_task = getattr(self, "_reconcile_task", None)
+        self._reconcile_task = None
+        if (
+            reconcile_task is not None
+            and not reconcile_task.done()
+            and reconcile_task is not asyncio.current_task()
+        ):
+            reconcile_task.cancel()
         energy = getattr(self, "_energy", None)
         if energy is not None:
             energy.on_disconnect()
@@ -519,6 +558,110 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
     ) -> None:
         await self.async_set_properties(((siid, piid, value, u16, u32),))
 
+    def _optimistic_property_value(
+        self,
+        siid: int,
+        piid: int,
+        value: int | bool,
+        *,
+        u16: bool = False,
+        u32: bool = False,
+    ) -> PropertyValue:
+        existing = self._property_values.get((siid, piid))
+        if existing is not None:
+            type_byte = existing.type_byte
+            marker = existing.marker
+        elif isinstance(value, bool):
+            type_byte, marker = 0x01, 0x00
+        elif u32:
+            type_byte, marker = 0x04, 0x50
+        elif u16:
+            type_byte, marker = 0x02, 0x30
+        else:
+            type_byte, marker = 0x01, 0x10
+        return PropertyValue(
+            siid=siid,
+            piid=piid,
+            status=0,
+            type_byte=type_byte,
+            marker=marker,
+            value=value,
+        )
+
+    def _schedule_reconcile(self, keys: Iterable[tuple[int, int]]) -> None:
+        reconcile_keys = getattr(self, "_reconcile_keys", None)
+        if reconcile_keys is None:
+            reconcile_keys = set()
+            self._reconcile_keys = reconcile_keys
+        reconcile_keys.update(keys)
+        if not reconcile_keys:
+            return
+        reconcile_task = getattr(self, "_reconcile_task", None)
+        if reconcile_task is not None and not reconcile_task.done():
+            reconcile_task.cancel()
+        self._reconcile_task = self.hass.async_create_background_task(
+            self._reconcile_written_properties(),
+            name=f"ad1204u_reconcile_{self.address}",
+        )
+
+    async def _reconcile_written_properties(self) -> None:
+        current_task = asyncio.current_task()
+        try:
+            await asyncio.sleep(WRITE_RECONCILE_DELAY)
+            async with self._lock:
+                if (
+                    self._shutdown_requested
+                    or self._client is None
+                    or self._session is None
+                    or not self._client.is_connected
+                ):
+                    return
+                reconcile_keys = getattr(self, "_reconcile_keys", set())
+                keys = tuple(sorted(reconcile_keys))
+                reconcile_keys.clear()
+                if not keys:
+                    return
+                session = self._session
+                client = self._client
+                generation = self._connection_generation
+                try:
+                    values = await get_properties(
+                        session,
+                        tuples=keys,
+                        timeout=WRITE_CONFIRM_TIMEOUT,
+                    )
+                except MiSessionTimeout:
+                    _LOGGER.debug(
+                        "%s post-write reconcile timed out; reconnecting",
+                        self.address,
+                    )
+                    await self._disconnect()
+                    return
+                except Exception:  # noqa: BLE001
+                    _LOGGER.debug(
+                        "%s post-write reconcile read failed",
+                        self.address,
+                        exc_info=True,
+                    )
+                    return
+
+                if (
+                    self._connection_generation != generation
+                    or self._session is not session
+                    or self._client is not client
+                    or not client.is_connected
+                ):
+                    return
+                self._property_values.update(values)
+                if self._baseline_session is None:
+                    self._baseline_session = session
+                self.async_set_updated_data(
+                    self._apply_energy_tracking(_build_snapshot(self._property_values))
+                )
+        finally:
+            if getattr(self, "_reconcile_task", None) is current_task:
+                self._reconcile_task = None
+
     async def async_set_properties(
         self,
         items: tuple[tuple[int, int, int | bool, bool, bool], ...],
@@ -530,14 +673,37 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
                 generation = self._connection_generation
                 if client is None:
                     raise UpdateFailed("BLE connection disappeared before set")
-                if len(items) == 1:
-                    siid, piid, value, u16, u32 = items[0]
-                    if u16:
-                        await set_property(session, siid, piid, value, u16=True)
+                try:
+                    if len(items) == 1:
+                        siid, piid, value, u16, u32 = items[0]
+                        if u16:
+                            await set_property(
+                                session,
+                                siid,
+                                piid,
+                                value,
+                                u16=True,
+                                timeout=WRITE_RESPONSE_GRACE,
+                            )
+                        else:
+                            await set_property(
+                                session,
+                                siid,
+                                piid,
+                                value,
+                                u32=u32,
+                                timeout=WRITE_RESPONSE_GRACE,
+                            )
                     else:
-                        await set_property(session, siid, piid, value, u32=u32)
-                else:
-                    await set_properties(session, items)
+                        await set_properties(
+                            session, items, timeout=WRITE_RESPONSE_GRACE
+                        )
+                except MiSessionTimeout:
+                    _LOGGER.debug(
+                        "%s set_properties transport acknowledged without an "
+                        "application response; reconciling asynchronously",
+                        self.address,
+                    )
                 if (
                     self._connection_generation != generation
                     or self._session is not session
@@ -559,16 +725,80 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
             except Exception as exc:
                 await self._disconnect()
                 raise UpdateFailed(f"set_property failed: {exc}") from exc
+
+            for siid, piid, value, u16, u32 in items:
+                self._property_values[(siid, piid)] = self._optimistic_property_value(
+                    siid, piid, value, u16=u16, u32=u32
+                )
+            if self._baseline_session is None:
+                self._baseline_session = session
+            self.async_set_updated_data(
+                self._apply_energy_tracking(_build_snapshot(self._property_values))
+            )
             if self._client is not None:
                 self._arm_idle_release(self._client)
-        await asyncio.sleep(0.25)
-        await self.async_refresh()
+            self._schedule_reconcile((siid, piid) for siid, piid, *_ in items)
+
+    async def async_factory_reset(self) -> None:
+        """Invoke MIOT factory reset action (siid=2, aiid=1) and schedule refresh."""
+        async with self._lock:
+            try:
+                session = await self._ensure_connected()
+                client = self._client
+                generation = self._connection_generation
+                if client is None:
+                    raise UpdateFailed("BLE connection disappeared before reset")
+                try:
+                    await do_action(session, 2, 1, timeout=WRITE_CONFIRM_TIMEOUT)
+                except MiSessionTimeout:
+                    _LOGGER.debug(
+                        "%s reset action timed out; retrying once", self.address
+                    )
+                    await asyncio.sleep(WRITE_RETRY_DELAY)
+                    await do_action(session, 2, 1, timeout=WRITE_CONFIRM_TIMEOUT)
+                if (
+                    self._connection_generation != generation
+                    or self._session is not session
+                    or self._client is not client
+                    or not client.is_connected
+                ):
+                    raise UpdateFailed("BLE connection changed during reset")
+            except UpdateFailed:
+                await self._disconnect()
+                raise
+            except MiAuthInvalidTokenError as exc:
+                await self._disconnect()
+                raise ConfigEntryAuthFailed(
+                    "The charger rejected the configured BLE token"
+                ) from exc
+            except BleakError as exc:
+                await self._disconnect()
+                raise UpdateFailed(f"BLE error on reset: {exc}") from exc
+            except Exception as exc:
+                await self._disconnect()
+                raise UpdateFailed(f"reset_setting failed: {exc}") from exc
+            if self._client is not None:
+                self._arm_idle_release(self._client)
+            self._schedule_reconcile(DEFAULT_READ_TUPLES)
 
     async def async_set_port_power(self, port: str, enabled: bool) -> None:
         bit = PORT_BIT_INDEX[port]
         current = self.data.port_ctl if self.data and self.data.port_ctl is not None else 0x0F
         new_val = (current | (1 << bit)) if enabled else (current & ~(1 << bit))
         await self.async_set_property(2, 0x0010, new_val)
+
+    async def async_set_protocol_gate(self, gate: str, enabled: bool) -> None:
+        """Toggle one global protocol gate bit in PIID 7 (protocol_ctl)."""
+        if gate not in PROTOCOL_CTRL_BITS:
+            raise ValueError(f"unknown protocol gate {gate!r}")
+        bit = PROTOCOL_CTRL_BITS[gate]
+        current = (
+            self.data.protocol_ctl
+            if self.data is not None and self.data.protocol_ctl is not None
+            else 0b111
+        )
+        new_val = (current | (1 << bit)) if enabled else (current & ~(1 << bit))
+        await self.async_set_property(2, 0x0007, new_val)
 
     async def async_set_protocol_bit(self, bit: int, enabled: bool) -> None:
         if self.data is None or self.data.protocol_ctl_extend is None:
