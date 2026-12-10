@@ -87,6 +87,14 @@
         "binary_sensor": {
             "port_in_use": {
                 "name": "In use"
+            },
+            "c3_a_merged": {
+                "name": "C3 & USB-A merged output"
+            }
+        },
+        "button": {
+            "reset_settings": {
+                "name": "Reset charger settings"
             }
         },
         "sensor": {
@@ -191,6 +199,15 @@
             },
             "scp_protocol": {
                 "name": "SCP protocol"
+            },
+            "protocol_gate_scp": {
+                "name": "Global SCP protocol"
+            },
+            "protocol_gate_mipps": {
+                "name": "Global MiPPS protocol"
+            },
+            "protocol_gate_ufcs": {
+                "name": "Global UFCS protocol (C1/C2)"
             }
         },
         "select": {
