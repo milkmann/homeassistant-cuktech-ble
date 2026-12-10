@@ -38,6 +38,7 @@ def test_home_assistant_skeleton_registers_expected_platforms() -> None:
 
     assert "Platform.SENSOR" in init_py
     assert "Platform.BINARY_SENSOR" in init_py
+    assert "Platform.BUTTON" in init_py
     assert "Platform.SWITCH" in init_py
     assert "Platform.SELECT" in init_py
     assert "Platform.NUMBER" in init_py
