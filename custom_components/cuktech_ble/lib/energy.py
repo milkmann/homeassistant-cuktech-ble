@@ -1,4 +1,4 @@
-"""Native per-port energy metering, session tracking, and Wh/W auto-shutoff."""
+"""Native per-port energy metering, session tracking, and Wh charge limits."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ MAX_CHARGE_LIMIT_WH = 1000.0
 MAX_LOW_POWER_CUTOFF_W = 120.0
 MAX_INTEGRATION_GAP_S = 60.0
 CHARGE_END_DEBOUNCE_S = 5.0
-LOW_POWER_DEBOUNCE_S = 60.0
+LOW_POWER_DEBOUNCE_S = 30.0
 
 
 @dataclass(frozen=True)
@@ -40,7 +40,7 @@ class EnergyEvent:
     """Discrete charging lifecycle event emitted by the tracker."""
 
     port: str
-    event_type: str  # "charge_end", "limit_reached", or "low_power_shutoff"
+    event_type: str  # "charge_end" or "limit_reached"
     data: dict[str, Any]
 
 
@@ -64,7 +64,7 @@ class _PortState:
 
 
 class EnergyManager:
-    """Pure-Python per-port energy integrator and auto-shutoff controller."""
+    """Pure-Python per-port energy integrator and Wh charge-limit controller."""
 
     def __init__(
         self,
@@ -79,7 +79,7 @@ class EnergyManager:
         self._ports: dict[str, _PortState] = {p: _PortState() for p in PORTS}
 
     def load_state(self, stored: dict[str, Any] | None) -> None:
-        """Restore persisted cumulative energy and auto-shutoff settings."""
+        """Restore persisted cumulative energy and charge-limit settings."""
         if not isinstance(stored, dict):
             return
         ports_data = stored.get("ports")
@@ -103,7 +103,7 @@ class EnergyManager:
                 state.low_power_cutoff_w = float(cutoff_w)
 
     def dump_state(self) -> dict[str, Any]:
-        """Serialize persistent state (cumulative energy and shutoff config)."""
+        """Serialize persistent state (cumulative energy and limit config)."""
         return {
             "ports": {
                 port: {
@@ -117,6 +117,7 @@ class EnergyManager:
         }
 
     def set_limit(self, port: str, limit_wh: float) -> None:
+        """Set or disable (0) the Wh charge limit for a port."""
         if port not in self._ports:
             raise ValueError(f"unknown port {port!r}")
         if not (0.0 <= limit_wh <= MAX_CHARGE_LIMIT_WH):
@@ -129,6 +130,7 @@ class EnergyManager:
             state.limit_triggered = False
 
     def set_limit_mode(self, port: str, mode: str) -> None:
+        """Set the charge-limit mode ('once' or 'always') for a port."""
         if port not in self._ports:
             raise ValueError(f"unknown port {port!r}")
         if mode not in CHARGE_LIMIT_MODES:
@@ -136,6 +138,7 @@ class EnergyManager:
         self._ports[port].limit_mode = mode
 
     def set_low_power_cutoff(self, port: str, cutoff_w: float) -> None:
+        """Set or disable (0) auto-shutoff when charging power drops below cutoff_w."""
         if port not in self._ports:
             raise ValueError(f"unknown port {port!r}")
         if not (0.0 <= cutoff_w <= MAX_LOW_POWER_CUTOFF_W):
@@ -150,11 +153,13 @@ class EnergyManager:
             state.low_power_triggered = False
 
     def on_disconnect(self) -> None:
+        """Reset integration timestamps so offline gaps never add phantom energy."""
         for state in self._ports.values():
             state.last_ts = None
             state.last_power_w = 0.0
 
     def snapshots(self) -> tuple[dict[str, PortEnergySnapshot], float]:
+        """Return current snapshots for all ports and combined total kWh."""
         out: dict[str, PortEnergySnapshot] = {}
         total_wh = 0.0
         for port, state in self._ports.items():
@@ -182,6 +187,7 @@ class EnergyManager:
         ports: dict[str, PortInfo],
         now: float,
     ) -> tuple[dict[str, PortEnergySnapshot], float, list[str], list[EnergyEvent]]:
+        """Ingest a fresh telemetry sample and return updated state and actions."""
         shutoff_ports: list[str] = []
         events: list[EnergyEvent] = []
 
@@ -193,6 +199,7 @@ class EnergyManager:
             active = bool(info.in_use or info.power_w > 0.0)
             power_w = max(0.0, float(info.power_w)) if active else 0.0
 
+            # Trapezoidal energy integration over bounded intervals.
             delta_wh = 0.0
             if state.last_ts is not None:
                 dt = now - state.last_ts
@@ -205,6 +212,8 @@ class EnergyManager:
 
             if active:
                 if not state.is_charging:
+                    # Starting a brand-new session: do not integrate across the
+                    # preceding idle period before the device was plugged in.
                     state.is_charging = True
                     state.session_wh = 0.0
                     state.peak_power_w = power_w
@@ -245,6 +254,8 @@ class EnergyManager:
                     if state.limit_mode == CHARGE_LIMIT_MODE_ONCE:
                         state.limit_wh = 0.0
 
+                # Low-power auto-shutoff: arm only once power exceeds cutoff_w,
+                # then shut off if power stays at or below cutoff_w for debounce_s.
                 if state.low_power_cutoff_w > 0.0 and not state.low_power_triggered:
                     if power_w > state.low_power_cutoff_w:
                         state.low_power_armed = True
@@ -300,6 +311,9 @@ class EnergyManager:
                                 },
                             )
                         )
+                        # If a 'once' limit was armed but the session ended
+                        # naturally before reaching it, clear it (same semantics
+                        # as kairui1108).
                         if (
                             state.limit_mode == CHARGE_LIMIT_MODE_ONCE
                             and not state.limit_triggered
