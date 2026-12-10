@@ -9,6 +9,7 @@ PORTS: tuple[str, ...] = ("c1", "c2", "c3", "a")
 
 PORT_PROPERTY_PIID: dict[str, int] = {"c1": 1, "c2": 2, "c3": 3, "a": 4}
 PIID_TO_PORT: dict[int, str] = {v: k for k, v in PORT_PROPERTY_PIID.items()}
+C3_MERGED_STATUS = 0x11
 
 PROTOCOL_NAMES: dict[int, str] = {
     0x01: "pd",
@@ -37,6 +38,7 @@ class PortInfo:
     voltage_v: float
     current_a: float
     power_w: float
+    status_byte: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -48,6 +50,7 @@ class PortInfo:
             "voltage_v": self.voltage_v,
             "current_a": self.current_a,
             "power_w": self.power_w,
+            "status_byte": self.status_byte,
         }
 
 
@@ -76,6 +79,7 @@ def decode_port_info(port: str, value: int) -> PortInfo:
         voltage_v=voltage,
         current_a=current,
         power_w=round(voltage * current, 2),
+        status_byte=b0,
     )
 
 
