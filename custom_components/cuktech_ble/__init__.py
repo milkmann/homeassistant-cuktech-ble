@@ -36,6 +36,7 @@ from .lib.xiaomi.auth import MiAuthInvalidTokenError
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.EVENT,
     Platform.NUMBER,
     Platform.SELECT,
@@ -46,7 +47,7 @@ _LOGGER = logging.getLogger(__name__)
 ENERGY_STORAGE_VERSION = 1
 FRONTEND_URL_BASE = "/cuktech_ble"
 CARD_FILENAME = "cuktech-charger-card.js"
-CARD_VERSION = "1.1.0"
+CARD_VERSION = "1.2.0b1"
 _FRONTEND_REGISTERED_KEY = f"{DOMAIN}_frontend_registered"
 
 
