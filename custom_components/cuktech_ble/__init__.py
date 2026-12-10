@@ -28,6 +28,7 @@ from .const import (
     MODEL,
 )
 from .coordinator import AD1204UCoordinator
+from .entity import PORT_LABELS
 from .lib.ports import PORTS
 from .lib.xiaomi.auth import MiAuthInvalidTokenError
 
@@ -120,7 +121,12 @@ def _ensure_device_hierarchy(
     *,
     firmware_version: str | None,
 ) -> None:
-    """Register the parent device up-front and relink orphaned sub-devices."""
+    """Register the parent device up-front and relink orphaned sub-devices.
+
+    If sub-devices were created before the parent existed, their via_device_id
+    stays None and the UI won't nest them. We repair that on every setup, and
+    also propagate the parent's area to any sub-devices that don't have one.
+    """
     registry = dr.async_get(hass)
     parent_info = {
         "config_entry_id": entry.entry_id,
@@ -130,6 +136,7 @@ def _ensure_device_hierarchy(
         "manufacturer": MANUFACTURER,
         "model": MODEL,
     }
+    # Home Assistant's device registry stores firmware/software version here.
     if firmware_version is not None:
         parent_info["sw_version"] = firmware_version
 
@@ -137,11 +144,15 @@ def _ensure_device_hierarchy(
     if firmware_version is not None and parent.sw_version != firmware_version:
         registry.async_update_device(parent.id, sw_version=firmware_version)
     for port in PORTS:
-        child = registry.async_get_device(
-            identifiers={(DOMAIN, f"{address}_{port}")}
+        label = PORT_LABELS.get(port, port.upper())
+        child = registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, f"{address}_{port}")},
+            name=f"{DEFAULT_DEVICE_NAME} {label}",
+            manufacturer=MANUFACTURER,
+            model=f"{MODEL} {label}",
+            via_device_id=parent.id,
         )
-        if child is None:
-            continue
         updates: dict = {}
         if child.via_device_id != parent.id:
             updates["via_device_id"] = parent.id
