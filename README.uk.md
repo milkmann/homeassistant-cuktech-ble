@@ -26,6 +26,10 @@
 
 Інтеграція автоматично реєструє `custom:cuktech-charger-card` у Home Assistant — окреме встановлення через HACS Frontend або ручне додавання URL ресурсу не потрібне.
 
+![CUKTECH 10 Ultra Card — Темна і світла теми](docs/images/card-themes.png)
+
+![CUKTECH 10 Ultra Card — Керування портом і екрани TFT](docs/images/card-features.png)
+
 Додайте картку **Вручну (Manual)** на будь-який дашборд (вона сама знайде ваш зарядний пристрій):
 
 ```yaml
