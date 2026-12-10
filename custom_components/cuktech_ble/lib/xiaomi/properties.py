@@ -120,12 +120,82 @@ async def get_properties(
     tuples: tuple[tuple[int, int], ...] = DEFAULT_READ_TUPLES,
     *,
     seq: int | None = None,
+    timeout: float | None = None,
 ) -> dict[tuple[int, int], PropertyValue]:
     if seq is None:
         seq = session.next_sequence()
     request = encode_get_properties(seq, tuples)
-    response_pt = await session.send_request(request)
+    response_pt = await session.send_request(request, timeout=timeout)
     return {item.key: item for item in parse_response(response_pt)}
+
+
+ACTION_METHOD = 0x05
+ACTION_RESPONSE_METHOD = 0x06
+
+
+def encode_do_action(seq: int, siid: int, aiid: int) -> bytes:
+    """Encode a no-argument MIOT spec-v2 action request."""
+    body = bytes([0x01, siid]) + aiid.to_bytes(2, "little") + b"\x00"
+    return _encode_header(seq, ACTION_METHOD, body) + body
+
+
+def parse_action_response(pt: bytes) -> list[tuple[int, int, int]]:
+    """Decode a MIOT spec-v2 action response. Returns [(siid, aiid, status), ...]."""
+    if (
+        len(pt) < 6
+        or (pt[1] & 0xF0) != 0x20
+        or pt[4] != ACTION_RESPONSE_METHOD
+        or pt[0] != len(pt)
+    ):
+        raise MiotProtocolError(f"bad action-response header: {pt[:6].hex()}")
+    count = pt[5]
+    i = 6
+    out: list[tuple[int, int, int]] = []
+    for _ in range(count):
+        if i + 5 > len(pt):
+            raise MiotProtocolError(f"truncated action-response: {pt.hex()}")
+        siid = pt[i]
+        aiid = int.from_bytes(pt[i + 1 : i + 3], "little")
+        status = int.from_bytes(pt[i + 3 : i + 5], "little")
+        out.append((siid, aiid, status))
+        i += 5
+    if i != len(pt):
+        raise MiotProtocolError(
+            f"unexpected trailing action-response data: {pt.hex()}"
+        )
+    return out
+
+
+async def do_action(
+    session: MiSession,
+    siid: int,
+    aiid: int,
+    *,
+    seq: int | None = None,
+    timeout: float | None = None,
+) -> None:
+    """Invoke one no-argument MIOT action. Raises on non-zero status."""
+    if seq is None:
+        seq = session.next_sequence()
+    request = encode_do_action(seq, siid, aiid)
+    response_pt = await session.send_request(request, timeout=timeout)
+    results = parse_action_response(response_pt)
+    if len(results) != 1:
+        raise MiotProtocolError(
+            f"do_action(siid={siid}, aiid={aiid}) expected exactly "
+            f"one result, got {len(results)}"
+        )
+    r_siid, r_aiid, r_status = results[0]
+    if (r_siid, r_aiid) != (siid, aiid):
+        raise MiotProtocolError(
+            f"do_action(siid={siid}, aiid={aiid}) got result for "
+            f"siid={r_siid}, aiid={r_aiid}"
+        )
+    if r_status != 0:
+        raise MiotProtocolError(
+            f"do_action(siid={siid}, aiid={aiid}) failed "
+            f"with status 0x{r_status:04x}"
+        )
 
 
 SET_REQUEST_OPCODE = b"\x0c\x20"
@@ -199,12 +269,14 @@ async def set_property(
     seq: int | None = None,
     u16: bool = False,
     u32: bool = False,
+    timeout: float | None = None,
 ) -> None:
     """Write one property. Raises MiotProtocolError on non-zero status."""
     await set_properties(
         session,
         ((siid, piid, value, u16, u32),),
         seq=seq,
+        timeout=timeout,
     )
 
 
@@ -213,12 +285,13 @@ async def set_properties(
     items: tuple[tuple[int, int, int | bool, bool, bool], ...],
     *,
     seq: int | None = None,
+    timeout: float | None = None,
 ) -> None:
     """Write one or more properties atomically. Raises on non-zero status."""
     if seq is None:
         seq = session.next_sequence()
     request = encode_set_properties(seq, items)
-    response_pt = await session.send_request(request)
+    response_pt = await session.send_request(request, timeout=timeout)
     results = parse_set_response(response_pt)
     if len(results) != len(items):
         raise MiotProtocolError(
