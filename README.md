@@ -43,12 +43,36 @@ One parent device (`CUKTECH 10 GaN Charger Ultra`) and four linked port sub-devi
 
 **Requirements:** Home Assistant **2025.3** or newer, Bluetooth adapter or ESPHome Bluetooth Proxy with active connections enabled, and the charger paired once in the Mi Home app.
 
-### 1. Install via HACS
-1. Click **Open in HACS** above — or open **HACS → Custom repositories**, add `https://github.com/milkmann/homeassistant-cuktech-ble` as category **Integration**.
-2. Download **CUKTECH BLE** and **restart Home Assistant**.
+### 1. Install via HACS (Recommended)
 
-### 2. Add the Charger
-1. Click **Add integration** above (or go to **Settings → Devices & services → Add integration → CUKTECH BLE**).
+**Option A — One-click button:**
+1. Click the **Open in HACS** badge at the top of this page and confirm adding the repository.
+2. Click **Download**, then **restart Home Assistant**.
+
+**Option B — Add Custom Repository manually in HACS:**
+1. Open **HACS** in your Home Assistant sidebar.
+2. Click the **three-dots menu (`⋮`)** in the top-right corner and select **Custom repositories**.
+3. Paste this repository URL into the **Repository** field:
+   ```text
+   https://github.com/milkmann/homeassistant-cuktech-ble
+   ```
+4. Select **Type: `Integration`** and click **Add**.
+5. Close the dialog, search for **`CUKTECH BLE`** in HACS, open it, and click **Download**.
+6. **Restart Home Assistant** (**Settings → System → Restart**).
+
+<details>
+<summary>Option C — Manual installation (without HACS)</summary>
+
+1. Download this repository as a ZIP archive (**Code → Download ZIP**).
+2. Extract and copy the `custom_components/cuktech_ble` folder into your Home Assistant `/config/custom_components/` directory (so you have `/config/custom_components/cuktech_ble/manifest.json`).
+3. **Restart Home Assistant**.
+
+</details>
+
+> **Migrating from `zuyan9/ha-cuk-ble`?** Remove the old custom repository from HACS first, then add `https://github.com/milkmann/homeassistant-cuktech-ble`, install, and restart Home Assistant. Because the domain (`cuktech_ble`) and existing entity IDs match, your charger config and automations stay intact and the new entities appear automatically.
+
+### 2. Add the Charger to Home Assistant
+1. Click **Add integration** above — or go to **Settings → Devices & services → Add integration** and search for **`CUKTECH BLE`**.
 2. Select your discovered `njcuk.fitting.ad1204` charger.
 3. Choose how to provide the 24-character (12-byte) BLE token:
    - **Fetch from Xiaomi cloud (QR login)** *(recommended)*: pick your Mi Home region (usually `cn`, `de`, or `sg`), scan the QR code in the Mi Home app, and the token is fetched once. Runtime stays 100% local.
