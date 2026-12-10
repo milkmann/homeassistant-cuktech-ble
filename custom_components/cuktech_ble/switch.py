@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -19,7 +20,7 @@ class AD1204USwitchDescription(SwitchEntityDescription):
     siid: int
     piid: int
     getter: Callable[[AD1204UData], bool | None]
-    kind: str = "bool"  # "bool" or "u8"
+    kind: str = "bool"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -84,34 +85,74 @@ PORT_POWER_SWITCHES: tuple[AD1204UPortPowerSwitchDescription, ...] = (
 
 PROTOCOL_SWITCHES: tuple[AD1204UProtocolSwitchDescription, ...] = (
     AD1204UProtocolSwitchDescription(
-        key="c1_pd_protocol", translation_key="pd_protocol", port="c1", bit=0
+        key="c1_pd_protocol",
+        translation_key="pd_protocol",
+        port="c1",
+        bit=0,
+        entity_category=EntityCategory.CONFIG,
     ),
     AD1204UProtocolSwitchDescription(
-        key="c1_pps_protocol", translation_key="pps_protocol", port="c1", bit=1
+        key="c1_pps_protocol",
+        translation_key="pps_protocol",
+        port="c1",
+        bit=1,
+        entity_category=EntityCategory.CONFIG,
     ),
     AD1204UProtocolSwitchDescription(
-        key="c1_ufcs_protocol", translation_key="ufcs_protocol", port="c1", bit=2
+        key="c1_ufcs_protocol",
+        translation_key="ufcs_protocol",
+        port="c1",
+        bit=2,
+        entity_category=EntityCategory.CONFIG,
     ),
     AD1204UProtocolSwitchDescription(
-        key="c2_pd_protocol", translation_key="pd_protocol", port="c2", bit=8
+        key="c2_pd_protocol",
+        translation_key="pd_protocol",
+        port="c2",
+        bit=8,
+        entity_category=EntityCategory.CONFIG,
     ),
     AD1204UProtocolSwitchDescription(
-        key="c2_pps_protocol", translation_key="pps_protocol", port="c2", bit=9
+        key="c2_pps_protocol",
+        translation_key="pps_protocol",
+        port="c2",
+        bit=9,
+        entity_category=EntityCategory.CONFIG,
     ),
     AD1204UProtocolSwitchDescription(
-        key="c2_ufcs_protocol", translation_key="ufcs_protocol", port="c2", bit=10
+        key="c2_ufcs_protocol",
+        translation_key="ufcs_protocol",
+        port="c2",
+        bit=10,
+        entity_category=EntityCategory.CONFIG,
     ),
     AD1204UProtocolSwitchDescription(
-        key="c3_ufcs_protocol", translation_key="ufcs_protocol", port="c3", bit=16
+        key="c3_ufcs_protocol",
+        translation_key="ufcs_protocol",
+        port="c3",
+        bit=16,
+        entity_category=EntityCategory.CONFIG,
     ),
     AD1204UProtocolSwitchDescription(
-        key="c3_scp_protocol", translation_key="scp_protocol", port="c3", bit=17
+        key="c3_scp_protocol",
+        translation_key="scp_protocol",
+        port="c3",
+        bit=17,
+        entity_category=EntityCategory.CONFIG,
     ),
     AD1204UProtocolSwitchDescription(
-        key="a_ufcs_protocol", translation_key="ufcs_protocol", port="a", bit=24
+        key="a_ufcs_protocol",
+        translation_key="ufcs_protocol",
+        port="a",
+        bit=24,
+        entity_category=EntityCategory.CONFIG,
     ),
     AD1204UProtocolSwitchDescription(
-        key="a_scp_protocol", translation_key="scp_protocol", port="a", bit=25
+        key="a_scp_protocol",
+        translation_key="scp_protocol",
+        port="a",
+        bit=25,
+        entity_category=EntityCategory.CONFIG,
     ),
 )
 

@@ -12,7 +12,7 @@ from .entity import AD1204UEntity
 from .lib.energy import EnergyEvent
 from .lib.ports import PORTS
 
-CHARGE_EVENT_TYPES = ["charge_end", "limit_reached"]
+CHARGE_EVENT_TYPES = ["charge_end", "limit_reached", "low_power_shutoff"]
 
 
 async def async_setup_entry(
@@ -25,7 +25,7 @@ async def async_setup_entry(
 
 
 class AD1204UChargeEvent(AD1204UEntity, EventEntity):
-    """Emits `charge_end` and `limit_reached` events for a charger port."""
+    """Emits `charge_end`, `limit_reached`, and `low_power_shutoff` events."""
 
     _attr_event_types = CHARGE_EVENT_TYPES
 
