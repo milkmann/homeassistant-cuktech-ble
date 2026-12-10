@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
@@ -12,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
+from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     CONF_BLUEZ_START_NOTIFY,
@@ -42,6 +44,10 @@ PLATFORMS: list[Platform] = [
 ]
 _LOGGER = logging.getLogger(__name__)
 ENERGY_STORAGE_VERSION = 1
+FRONTEND_URL_BASE = "/cuktech_ble"
+CARD_FILENAME = "cuktech-charger-card.js"
+CARD_VERSION = "1.1.0"
+_FRONTEND_REGISTERED_KEY = f"{DOMAIN}_frontend_registered"
 
 
 @dataclass
@@ -50,6 +56,33 @@ class AD1204URuntimeData:
 
 
 AD1204UConfigEntry = ConfigEntry[AD1204URuntimeData]  # type: ignore[valid-type]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register bundled Lovelace card assets."""
+    await _async_register_frontend(hass)
+    return True
+
+
+async def _async_register_frontend(hass: HomeAssistant) -> None:
+    """Serve and register the bundled Lovelace card once per HA startup."""
+    if hass.data.get(_FRONTEND_REGISTERED_KEY):
+        return
+    card_path = Path(__file__).parent / "frontend" / CARD_FILENAME
+    if not card_path.is_file() or getattr(hass, "http", None) is None:
+        return
+    try:
+        from homeassistant.components.frontend import add_extra_js_url
+        from homeassistant.components.http import StaticPathConfig
+    except ImportError:
+        return
+
+    url_path = f"{FRONTEND_URL_BASE}/{CARD_FILENAME}"
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(url_path, str(card_path), cache_headers=False)]
+    )
+    add_extra_js_url(hass, f"{url_path}?v={CARD_VERSION}")
+    hass.data[_FRONTEND_REGISTERED_KEY] = True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AD1204UConfigEntry) -> bool:
@@ -99,6 +132,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AD1204UConfigEntry) -> b
     )
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await _async_register_frontend(hass)
     return True
 
 
