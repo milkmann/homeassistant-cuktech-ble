@@ -11,6 +11,7 @@
   "codeowners": ["@milkmann"],
   "config_flow": true,
   "dependencies": ["bluetooth_adapters"],
+  "after_dependencies": ["frontend", "http"],
   "documentation": "https://github.com/milkmann/homeassistant-cuktech-ble",
   "integration_type": "device",
   "iot_class": "local_push",
@@ -20,5 +21,5 @@
     "bleak-retry-connector>=3.5",
     "cryptography>=42"
   ],
-  "version": "1.0.5"
+  "version": "1.1.0"
 }
