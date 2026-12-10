@@ -1,4 +1,24 @@
-"""Post-auth encrypted MIOT transport for Mi BLE standard-auth devices."""
+"""Post-auth encrypted MIOT transport for Mi BLE standard-auth devices.
+
+Wraps an authenticated ``MiAuthClient`` + ``MiSessionKeys`` with AES-CCM
+request/response framing. Protocol shape, reverse-engineered from AD1204U
+traffic captured in Mi Home's btsnoop log:
+
+- Outbound (host → device), write characteristic ``00000019`` (AVDTP):
+    announcement ``00 00 00 00 NN NN`` (NN NN = parcel count LE, normally 01 00)
+    → wait ``00 00 01 01`` (RCV_RDY)
+    → N parcels ``01 00 CC CC <ct>`` (CC CC = TX counter LE)
+    → wait ``00 00 01 00`` (RCV_OK)
+- Inbound (device → host), notify characteristic ``0000001c``:
+    official-inline ``00 00 02 00 CC CC <ct>`` (ACK with ``00 00 03 00``)
+    OR ``00 00 00 00 NN NN`` + RCV_RDY/parcels/RCV_OK
+
+``CC CC`` is an independent 16-bit LE counter in each direction.
+
+AES-CCM parameters (verified against captured AD1204U traffic): nonce =
+``IV(4) + b"\\x00\\x00\\x00\\x00" + counter(4 LE)``, no AAD, 4-byte tag.
+Key is ``app_key`` for host→device and ``dev_key`` for device→host.
+"""
 
 from __future__ import annotations
 
@@ -21,20 +41,27 @@ from .protocol import (
 
 LOGGER = logging.getLogger(__name__)
 
+# Post-auth MIOT channels. Observed on the AD1204U via Mi Home btsnoop:
+#   write + RCV_RDY/RCV_OK (notify): 0x0000001a
+#   notify (encrypted responses + telemetry pushes): 0x0000001b
 MIOT_WRITE_UUID = "0000001a-0000-1000-8000-00805f9b34fb"
 MIOT_NOTIFY_UUID = "0000001b-0000-1000-8000-00805f9b34fb"
 
+# MIOT request/response announcement code (byte[3] of the 6-byte header).
 MIOT_ANN_CODE = 0x00
 MAX_CAPTURED_FRAMES = 16
 MAX_MIOT_PARCELS = 64
 MAX_MIOT_COUNTER = 0xFFFF
-
+RX_REPLAY_WINDOW = 64
 # MIOT spec-v2 request opcode (byte 4) -> expected response opcode (byte 4).
+# Bytes 0..1 carry (total_packet_len | 0x2000), which varies with property count
+# and value width, so routing must match on the real opcode in byte 4.
 EXPECTED_RESPONSE_BYTE4: dict[int, int] = {
     0x00: 0x01,  # OP_SET -> OP_SET_RESP
     0x02: 0x03,  # OP_GET -> OP_GET_RESP
     0xF0: 0xF0,  # session init echo
 }
+
 
 NonceBuilder = Callable[[bytes, int], bytes]
 NotificationCallback = Callable[[bytes], None]
@@ -74,7 +101,7 @@ class MiotFrame:
 
     counter: int
     ciphertext: bytes
-    direction: str
+    direction: str  # "tx" or "rx"
 
 
 class MiSessionError(MiAuthError):
@@ -86,7 +113,12 @@ class MiSessionReauthenticationRequired(MiSessionError):
 
 
 class MiSession:
-    """Encrypted MIOT transport over an authenticated ``MiAuthClient``."""
+    """Encrypted MIOT transport over an authenticated ``MiAuthClient``.
+
+    Callers are expected to have already run ``login()``. The auth client's
+    UPNP/AVDTP subscriptions stay put — we additionally subscribe to
+    ``0000001c`` for responses and spontaneous telemetry pushes.
+    """
 
     def __init__(
         self,
@@ -103,11 +135,15 @@ class MiSession:
         self._profile = profile
         self._timeout = timeout
         self._response = _ChannelQueue(MIOT_NOTIFY_UUID, maxsize=64)
+        # RCV_RDY/RCV_OK for MIOT come on UUID 0x001a (same char we write
+        # requests to), distinct from AVDTP used during auth.
         self._control = _ChannelQueue(MIOT_WRITE_UUID, maxsize=16)
         self._response_sub = False
         self._control_sub = False
         self._tx_counter = 0
         self._rx_counter = 0
+        self._rx_highest: int = -1
+        self._rx_seen_mask: int = 0
         self._notification_callback = notification_callback
         self._fatal_error_callback = fatal_error_callback
         self._fatal_error_reported = False
@@ -135,6 +171,7 @@ class MiSession:
 
     @property
     def requires_reauthentication(self) -> bool:
+        """Return whether either encryption counter has been exhausted."""
         return (
             self._tx_counter > MAX_MIOT_COUNTER
             or self._rx_counter > MAX_MIOT_COUNTER
@@ -217,6 +254,7 @@ class MiSession:
                 return
             LOGGER.debug("ignoring %s on %s", data.hex(), channel.uuid)
 
+    # ---------------------------------------------------------- encode
     def encrypt(self, plaintext: bytes, counter: int | None = None) -> bytes:
         if counter is None:
             counter = self._tx_counter
@@ -232,6 +270,7 @@ class MiSession:
         return self._dev_ccm.decrypt(nonce, ciphertext, self._profile.aad or None)
 
     def next_sequence(self) -> int:
+        """Return the next non-zero per-session MIOT request sequence."""
         sequence = self._request_seq
         self._request_seq = (sequence + 1) & 0xFFFF
         if self._request_seq == 0:
@@ -239,6 +278,7 @@ class MiSession:
         return sequence
 
     async def initialize(self) -> None:
+        """Enter the MIOT application session, matching Mi Home after login."""
         sequence = self.next_sequence()
         request = b"\x05\x20" + sequence.to_bytes(2, "little") + b"\xf0"
         response = await self.send_request(request)
@@ -247,7 +287,9 @@ class MiSession:
                 f"unexpected MIOT init response: {response.hex()}"
             )
 
+    # ---------------------------------------------------------- frame IO
     async def send_request(self, plaintext: bytes) -> bytes:
+        """Encrypt and send one request, then await its routed response."""
         req_seq = plaintext[2:4] if len(plaintext) >= 4 else b""
         if not req_seq:
             raise MiSessionError("request is missing a sequence number")
@@ -280,6 +322,9 @@ class MiSession:
                     )
                     self._report_fatal_error(error)
                     raise error
+                # Spend the nonce before the first fallible operation. If a
+                # write is cancelled or its result is uncertain, this session
+                # can never encrypt another request with the same nonce.
                 self._tx_counter = counter + 1
                 ct = self.encrypt(plaintext, counter)
                 await self._send_encrypted(ct, counter)
@@ -304,6 +349,7 @@ class MiSession:
                     response.cancel()
 
     async def _reader_loop(self) -> None:
+        """ACK every inbound frame promptly and route decrypted plaintext."""
         try:
             while True:
                 if self._response.dropped:
@@ -313,11 +359,20 @@ class MiSession:
                     )
                 frame = await self._recv_encrypted()
                 try:
-                    if frame.counter < self._rx_counter:
-                        raise MiSessionReauthenticationRequired(
-                            "MIOT RX counter repeated or moved backwards; "
-                            "reconnect and authenticate again"
-                        )
+                    if self._rx_highest >= 0 and frame.counter <= self._rx_highest:
+                        age = self._rx_highest - frame.counter
+                        if age >= RX_REPLAY_WINDOW:
+                            raise MiSessionReauthenticationRequired(
+                                "MIOT RX counter moved outside replay window; "
+                                "reconnect and authenticate again"
+                            )
+                        if self._rx_seen_mask & (1 << age):
+                            LOGGER.debug(
+                                "ignoring duplicate MIOT RX frame counter=%d (highest=%d)",
+                                frame.counter,
+                                self._rx_highest,
+                            )
+                            continue
                     plaintext = self.decrypt(frame.ciphertext, frame.counter)
                 except Exception as exc:  # noqa: BLE001
                     if isinstance(exc, MiSessionReauthenticationRequired):
@@ -329,7 +384,22 @@ class MiSession:
                     )
                     continue
 
-                self._rx_counter = frame.counter + 1
+                if self._rx_highest < 0:
+                    self._rx_highest = frame.counter
+                    self._rx_seen_mask = 1
+                    self._rx_counter = frame.counter + 1
+                elif frame.counter > self._rx_highest:
+                    shift = frame.counter - self._rx_highest
+                    if shift < RX_REPLAY_WINDOW:
+                        self._rx_seen_mask = (
+                            (self._rx_seen_mask << shift) | 1
+                        ) & ((1 << RX_REPLAY_WINDOW) - 1)
+                    else:
+                        self._rx_seen_mask = 1
+                    self._rx_highest = frame.counter
+                    self._rx_counter = frame.counter + 1
+                else:
+                    self._rx_seen_mask |= 1 << (self._rx_highest - frame.counter)
                 response = self._pending_response
                 if (
                     response is not None
@@ -378,6 +448,7 @@ class MiSession:
             LOGGER.debug("MIOT notification reader stopped", exc_info=True)
 
     def _report_fatal_error(self, error: Exception) -> None:
+        """Notify the owner once that this session can no longer be used."""
         if self._closing or self._fatal_error_reported:
             return
         self._fatal_error_reported = True
@@ -391,6 +462,7 @@ class MiSession:
 
     async def _send_encrypted(self, ct: bytes, counter: int) -> None:
         mtu = getattr(self._auth._client, "mtu_size", None)
+        # frame overhead: 2-byte idx + 2-byte counter prefix → MTU-3 (write_cmd) - 4
         payload_cap = (
             max(PARCEL_CHUNK_SIZE - 2, mtu - 7) if isinstance(mtu, int) and mtu > 0
             else PARCEL_CHUNK_SIZE - 2
@@ -413,6 +485,7 @@ class MiSession:
         await self._recv_until(self._control, RCV_OK)
 
     async def _recv_encrypted(self) -> MiotFrame:
+        """Receive one encrypted MIOT frame from the data-response channel."""
         if self._deferred_frames:
             return self._deferred_frames.popleft()
         while True:
@@ -483,7 +556,9 @@ class MiSession:
                 return frame
             LOGGER.debug("discarding unknown frame: %s", data.hex())
 
+    # ---------------------------------------------------------- passive
     async def collect_pushes(self, duration: float) -> list[MiotFrame]:
+        """Return the bounded frame history accumulated during `duration`."""
         before = tuple(self._rx_raw)
         await asyncio.sleep(duration)
         after = tuple(self._rx_raw)
