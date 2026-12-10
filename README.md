@@ -14,10 +14,33 @@ Everything runs directly inside Home Assistant over standard Bluetooth or an [ES
 ## Why this integration?
 
 - **100% Native & Zero Extra Infrastructure:** Install via HACS, scan a QR code once to fetch the BLE token, and run completely locally.
+- **Built-in Visual Lovelace Card (`custom:cuktech-charger-card`):** Interactive charger display card with live TFT screen pages, one-tap port switches, smart per-port controls, graphs, Auto Light/Dark theme, and EN/RU/UK switching — automatically registered with zero manual resource setup.
 - **Full Hardware Control:** Toggle individual port outputs (`C1`, `C2`, `C3`, `USB-A`), toggle fast-charging protocols per port (`PD`, `PPS`, `UFCS`, `SCP`), configure hardware power-off countdown timers, scene modes, screen settings, and display language.
 - **Built-in Energy Metering:** Cumulative `kWh` sensors ready for the Home Assistant **Energy Dashboard**, plus per-port session `Wh` tracking with peak power and state persistence across restarts.
 - **Wh Charge Limit Auto-Shutoff:** Automatically turns off a port once the current charging session delivers a chosen energy cap (`0–1000 Wh`), in `Once` or `Always` mode.
 - **Charging Lifecycle Events:** Native `event` entities (`charge_end` and `limit_reached`) with debounce against brief PD renegotiation dips for clean automations.
+
+---
+
+## Built-in Lovelace Card
+
+The integration automatically registers `custom:cuktech-charger-card` in Home Assistant — no separate HACS frontend install or manual resource URL is needed.
+
+Add a **Manual** card to any dashboard (auto-discovers your charger):
+
+```yaml
+type: custom:cuktech-charger-card
+```
+
+Optional configuration keys:
+
+```yaml
+type: custom:cuktech-charger-card
+title: CUKTECH 10 ULTRA      # Optional subtitle in card header
+theme: auto                  # auto (follows HA theme) | light | dark
+language: en                 # en | ru | uk (can also be toggled on the card)
+prefix: your_entity_prefix   # Optional, if you have multiple chargers
+```
 
 ---
 
