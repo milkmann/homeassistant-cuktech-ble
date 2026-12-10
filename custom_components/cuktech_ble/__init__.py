@@ -46,8 +46,12 @@ PLATFORMS: list[Platform] = [
 _LOGGER = logging.getLogger(__name__)
 ENERGY_STORAGE_VERSION = 1
 FRONTEND_URL_BASE = "/cuktech_ble"
-CARD_FILENAME = "cuktech-charger-card.js"
-CARD_VERSION = "1.2.0b1"
+CARD_FILENAMES: tuple[str, ...] = (
+    "cuktech-charger-card.js",
+    "cuktech-charger-card-calm.js",
+    "cuktech-charger-card-minimal.js",
+)
+CARD_VERSION = "1.2.0b2"
 _FRONTEND_REGISTERED_KEY = f"{DOMAIN}_frontend_registered"
 
 
@@ -66,11 +70,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def _async_register_frontend(hass: HomeAssistant) -> None:
-    """Serve and register the bundled Lovelace card once per HA startup."""
+    """Serve and register bundled Lovelace cards once per HA startup."""
     if hass.data.get(_FRONTEND_REGISTERED_KEY):
         return
-    card_path = Path(__file__).parent / "frontend" / CARD_FILENAME
-    if not card_path.is_file() or getattr(hass, "http", None) is None:
+    frontend_dir = Path(__file__).parent / "frontend"
+    available = [
+        (filename, frontend_dir / filename)
+        for filename in CARD_FILENAMES
+        if (frontend_dir / filename).is_file()
+    ]
+    if not available or getattr(hass, "http", None) is None:
         return
     try:
         from homeassistant.components.frontend import add_extra_js_url
@@ -78,11 +87,13 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
     except ImportError:
         return
 
-    url_path = f"{FRONTEND_URL_BASE}/{CARD_FILENAME}"
-    await hass.http.async_register_static_paths(
-        [StaticPathConfig(url_path, str(card_path), cache_headers=False)]
-    )
-    add_extra_js_url(hass, f"{url_path}?v={CARD_VERSION}")
+    static_paths = [
+        StaticPathConfig(f"{FRONTEND_URL_BASE}/{filename}", str(path), cache_headers=False)
+        for filename, path in available
+    ]
+    await hass.http.async_register_static_paths(static_paths)
+    for filename, _ in available:
+        add_extra_js_url(hass, f"{FRONTEND_URL_BASE}/{filename}?v={CARD_VERSION}")
     hass.data[_FRONTEND_REGISTERED_KEY] = True
 
 
