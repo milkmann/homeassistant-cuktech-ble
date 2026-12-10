@@ -26,6 +26,10 @@ Everything runs directly inside Home Assistant over standard Bluetooth or an [ES
 
 The integration automatically registers `custom:cuktech-charger-card` in Home Assistant — no separate HACS frontend install or manual resource URL is needed.
 
+![CUKTECH 10 Ultra Card — Dark & Light Themes](docs/images/card-themes.png)
+
+![CUKTECH 10 Ultra Card — Port Controls & TFT Screens](docs/images/card-features.png)
+
 Add a **Manual** card to any dashboard (auto-discovers your charger):
 
 ```yaml
