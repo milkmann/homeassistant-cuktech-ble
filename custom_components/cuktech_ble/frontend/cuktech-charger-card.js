@@ -1,5 +1,5 @@
 const CARD_TAG = "cuktech-charger-card";
-const CARD_VERSION = "1.2.0b1";
+const CARD_VERSION = "1.2.0b2";
 const LANG_ORDER = ["en", "ru", "uk"];
 const LANG_STORAGE_KEY = "cuktech_card_lang";
 
@@ -182,6 +182,11 @@ const SCENE_LABELS = {
   single_c1_max: "C1 MAX",
   low_power: "LOW POWER",
 };
+
+const INACTIVE_PROTOCOLS = new Set(["", "idle", "unknown", "none", "off", "null", "unavailable"]);
+const IDLE_SCREEN_SUFFIXES = ["screen_off_when_idle", "screen_idle_off", "idle_screen_off", "screen_off", "auto_screen_off"];
+const LOCK_ROT_SUFFIXES = ["lock_screen_orientation", "lock_screen_rotation", "screen_rotation_lock", "lock_rotation", "screen_rotation"];
+const SCENE_SUFFIXES = ["scene_mode", "work_mode", "charging_mode", "mode"];
 
 const CARD_CSS = `
   :host {
@@ -1635,8 +1640,9 @@ class CuktechChargerCard extends HTMLElement {
   }
 
   _resolvePrefix() {
-    if (this._config.prefix) {
-      return String(this._config.prefix).trim();
+    const rawPrefix = this._config.prefix || this._config.device_prefix;
+    if (rawPrefix) {
+      return String(rawPrefix).trim().replace(/^sensor\./, "");
     }
     if (!this._hass || !this._hass.states) {
       return null;
@@ -1656,6 +1662,15 @@ class CuktechChargerCard extends HTMLElement {
     return this._hass?.states?.[entityId] ?? null;
   }
 
+  _findEntity(domain, prefix, suffixes) {
+    if (!this._hass?.states) return null;
+    for (const sfx of suffixes) {
+      const st = this._st(`${domain}.${prefix}_${sfx}`);
+      if (st) return st;
+    }
+    return null;
+  }
+
   _num(entityId, fallback = 0) {
     const obj = this._st(entityId);
     if (!obj || obj.state === "unavailable" || obj.state === "unknown") {
@@ -1671,9 +1686,9 @@ class CuktechChargerCard extends HTMLElement {
 
   _collectSnapshot(prefix) {
     const totalPowerObj = this._st(`sensor.${prefix}_total_power`);
-    const sceneObj = this._st(`select.${prefix}_scene_mode`);
-    const screenIdleObj = this._st(`switch.${prefix}_screen_off_when_idle`);
-    const lockOrientObj = this._st(`switch.${prefix}_lock_screen_orientation`);
+    const sceneObj = this._findEntity("select", prefix, SCENE_SUFFIXES);
+    const screenIdleObj = this._findEntity("switch", prefix, IDLE_SCREEN_SUFFIXES);
+    const lockOrientObj = this._findEntity("switch", prefix, LOCK_ROT_SUFFIXES);
     const t = this._t();
 
     let anyAvailable = !this._isUnavailable(totalPowerObj);
@@ -1699,21 +1714,27 @@ class CuktechChargerCard extends HTMLElement {
       const power = this._num(`sensor.${prefix}_${p}_power`, 0) ?? 0;
       const voltage = this._num(`sensor.${prefix}_${p}_voltage`, 0) ?? 0;
       const current = this._num(`sensor.${prefix}_${p}_current`, 0) ?? 0;
+      const pdoCap = this._num(`sensor.${prefix}_${p}_pdo_cap`, null);
       const sessionWh = this._num(`sensor.${prefix}_${p}_session_energy`, 0) ?? 0;
       const autoOffW = this._num(`number.${prefix}_${p}_auto_off_below_power`, 0) ?? 0;
       const limitWh = this._num(`number.${prefix}_${p}_charge_limit`, 0) ?? 0;
       const timerMin = this._num(`number.${prefix}_${p}_power_off_timer`, 0) ?? 0;
       const limitMode = limitModeObj?.state || "once";
 
-      const isActive = isSwOn && (inUseObj?.state === "on" || power > 0.05);
+      const rawProto = String(protoObj?.state ?? "").trim().toLowerCase();
+      const hasProtocol = !INACTIVE_PROTOCOLS.has(rawProto);
+      const isActive = isSwOn && (hasProtocol || inUseObj?.state === "on" || power > 0.05);
       if (isActive) {
         activeCount += 1;
       }
 
-      const rawProto = protoObj?.state || "idle";
+      const baseProto = hasProtocol
+        ? (PROTOCOL_LABELS[rawProto] || rawProto.toUpperCase())
+        : (isActive ? "ACTIVE" : "IDLE");
+      const capSuffix = pdoCap !== null && pdoCap > 0 ? ` · ${Math.round(pdoCap)}W` : "";
       const protocol = !isSwOn
         ? t.offState
-        : (PROTOCOL_LABELS[rawProto] || rawProto.toUpperCase());
+        : (isActive ? `${baseProto}${capSuffix}` : "IDLE");
 
       const protoSwitches = meta.protocols.map((ps) => {
         const entityId = `switch.${prefix}_${ps.suffix}`;
@@ -1743,6 +1764,7 @@ class CuktechChargerCard extends HTMLElement {
         power,
         voltage,
         current,
+        pdoCap,
         sessionWh,
         autoOffW,
         limitWh,
@@ -1762,10 +1784,10 @@ class CuktechChargerCard extends HTMLElement {
       prefix,
       totalPowerEntity: `sensor.${prefix}_total_power`,
       totalEnergyEntity: `sensor.${prefix}_total_energy`,
-      sceneEntity: `select.${prefix}_scene_mode`,
-      screenIdleEntity: `switch.${prefix}_screen_off_when_idle`,
+      sceneEntity: sceneObj?.entity_id || `select.${prefix}_scene_mode`,
+      screenIdleEntity: screenIdleObj?.entity_id || `switch.${prefix}_screen_off_when_idle`,
       screenIdleOn: screenIdleObj?.state === "on",
-      lockOrientEntity: `switch.${prefix}_lock_screen_orientation`,
+      lockOrientEntity: lockOrientObj?.entity_id || `switch.${prefix}_lock_screen_orientation`,
       lockOrientOn: lockOrientObj?.state === "on",
       online: anyAvailable,
       anyOff,
@@ -2348,6 +2370,7 @@ class CuktechChargerCard extends HTMLElement {
         p.limitWh,
         p.limitMode,
         p.timerMin,
+        p.pdoCap,
         p.protocol,
         p.protoSwitches.map((ps) => ps.on),
       ]),
