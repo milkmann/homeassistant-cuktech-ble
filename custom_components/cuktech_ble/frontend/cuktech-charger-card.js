@@ -1,5 +1,5 @@
 const CARD_TAG = "cuktech-charger-card";
-const CARD_VERSION = "1.1.0";
+const CARD_VERSION = "1.2.0b1";
 const LANG_ORDER = ["en", "ru", "uk"];
 const LANG_STORAGE_KEY = "cuktech_card_lang";
 
@@ -216,6 +216,7 @@ const CARD_CSS = `
   }
 
   ha-card {
+    display: block;
     background: radial-gradient(120% 80% at 50% 0%, rgba(0, 212, 255, 0.08) 0%, rgba(12, 16, 23, 0) 55%),
       linear-gradient(180deg, #10151f 0%, #0a0e14 100%);
     border: 1px solid var(--ct-border);
@@ -2359,7 +2360,7 @@ class CuktechChargerCard extends HTMLElement {
     this._els.title.textContent = subtitle;
     this._els.stage.classList.toggle("is-offline", !snap.online);
     this._els.stage.classList.toggle("is-charging", snap.online && snap.activeCount > 0);
-    this._els.stage.classList.toggle("is-high-load", snap.online && snap.totalW >= 75);
+    this._els.stage.classList.toggle("is-high-load", snap.online && snap.totalW >= 60);
 
     this._els.enableAllBtn.textContent = t.allOnBtn;
     this._els.enableAllBtn.classList.toggle("is-visible", snap.online && snap.anyOff);
