@@ -1,4 +1,4 @@
-"""Unit tests for native energy metering, Wh charge limits, and countdowns."""
+"""Unit tests for native energy metering, Wh limits, and W low-power cutoffs."""
 
 from __future__ import annotations
 
@@ -131,3 +131,42 @@ def test_persistence_roundtrip_and_disconnect_safety() -> None:
     restored.on_disconnect()
     snaps_after, _ = restored.update({"a": _port("a", power_w=20.0)}, 40.0)[:2]
     assert snaps_after["a"].total_kwh == pytest.approx(0.0002, abs=0.0001)
+
+
+def test_low_power_cutoff_arms_above_threshold_and_shuts_off_after_debounce() -> None:
+    mgr = EnergyManager(
+        max_gap_s=60.0, charge_end_debounce_s=5.0, low_power_debounce_s=60.0
+    )
+    mgr.set_low_power_cutoff("c1", 5.0)
+
+    _, _, shutoff, events = mgr.update({"c1": _port("c1", power_w=3.0)}, 0.0)
+    assert not shutoff
+    assert not events
+    _, _, shutoff, events = mgr.update({"c1": _port("c1", power_w=3.0)}, 70.0)
+    assert not shutoff
+    assert not events
+
+    _, _, shutoff, _ = mgr.update({"c1": _port("c1", power_w=30.0)}, 80.0)
+    assert not shutoff
+
+    _, _, shutoff, _ = mgr.update({"c1": _port("c1", power_w=2.5)}, 100.0)
+    assert not shutoff
+    _, _, shutoff, _ = mgr.update({"c1": _port("c1", power_w=2.5)}, 120.0)
+    assert not shutoff
+    _, _, shutoff, _ = mgr.update({"c1": _port("c1", power_w=25.0)}, 130.0)
+    assert not shutoff
+
+    _, _, shutoff, _ = mgr.update({"c1": _port("c1", power_w=2.0)}, 200.0)
+    assert not shutoff
+    _, _, shutoff, _ = mgr.update({"c1": _port("c1", power_w=2.0)}, 259.0)
+    assert not shutoff
+    snaps, _, shutoff, events = mgr.update({"c1": _port("c1", power_w=2.0)}, 260.0)
+    assert shutoff == ["c1"]
+    assert len(events) == 1
+    assert events[0].event_type == "low_power_shutoff"
+    assert events[0].data["cutoff_w"] == 5.0
+    assert snaps["c1"].low_power_cutoff_w == 5.0
+
+    restored = EnergyManager()
+    restored.load_state(mgr.dump_state())
+    assert restored.snapshots()[0]["c1"].low_power_cutoff_w == 5.0

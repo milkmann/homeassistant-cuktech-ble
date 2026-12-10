@@ -134,7 +134,8 @@
                     "event_type": {
                         "state": {
                             "charge_end": "Charging finished",
-                            "limit_reached": "Charge limit reached"
+                            "limit_reached": "Charge limit reached",
+                            "low_power_shutoff": "Low-power auto-off"
                         }
                     }
                 }
@@ -146,6 +147,9 @@
             },
             "charge_limit": {
                 "name": "Charge limit"
+            },
+            "low_power_cutoff": {
+                "name": "Auto-off below power"
             }
         },
         "switch": {

@@ -100,6 +100,7 @@ def _port_session_attrs(port: str) -> Callable[[AD1204UData], dict[str, Any] | N
             "limit_mode": energy.limit_mode,
             "remaining_wh": energy.remaining_wh,
             "limit_triggered": energy.limit_triggered,
+            "low_power_cutoff_w": energy.low_power_cutoff_w,
         }
     return _get
 

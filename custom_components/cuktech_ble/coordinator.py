@@ -1,14 +1,4 @@
-"""DataUpdateCoordinator for the CUKTECH AD1204U charger.
-
-Strategy: push-driven BLE session with periodic reconciliation and an idle lease.
-
-- On first refresh, connect + login + enter the MIOT application session.
-- ACK and merge spontaneous property events as soon as they arrive.
-- Reconcile all siid=2 properties every ``update_interval`` seconds when pushes
-  are quiet.
-- Release the connection ``idle_release`` seconds after login or the last explicit
-  property write. Scheduled polls do not extend the lease; the next poll reconnects.
-"""
+"""DataUpdateCoordinator for the CUKTECH AD1204U charger."""
 
 from __future__ import annotations
 
@@ -53,13 +43,10 @@ from .lib.xiaomi.session import MiSession
 
 _LOGGER = logging.getLogger(__name__)
 
-# Hardware countdown piids (siid=2): piid 8 = enable bitmask (bit0=C1..bit3=A),
-# piids 9..12 = remaining minutes (u16) per port.
 COUNTDOWN_ENABLE_PIID = 0x0008
 PORT_COUNTDOWN_PIID: dict[str, int] = {"c1": 9, "c2": 10, "c3": 11, "a": 12}
 PORT_BIT_INDEX: dict[str, int] = {"c1": 0, "c2": 1, "c3": 2, "a": 3}
 
-# piid 0x15 (protocol_ctl_extend): Mi Home keeps 0x08 set in C1 & C2 bytes.
 PROTOCOL_CTL_KEEP_MASK = 0x0808
 ENERGY_SAVE_INTERVAL_S = 300.0
 
@@ -138,7 +125,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
             p: [] for p in PORTS
         }
 
-    # ------------------------------------------------------------ energy / events
     def _get_energy_manager(self) -> EnergyManager:
         energy = getattr(self, "_energy", None)
         if energy is None:
@@ -147,7 +133,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         return energy
 
     async def async_load_energy_state(self) -> None:
-        """Restore persisted cumulative energy and charge-limit settings."""
         store = getattr(self, "_energy_store", None)
         if store is None:
             return
@@ -159,7 +144,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         self._get_energy_manager().load_state(stored)
 
     async def async_save_energy_state(self) -> None:
-        """Persist cumulative energy and charge-limit settings."""
         store = getattr(self, "_energy_store", None)
         if store is None:
             return
@@ -172,7 +156,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
     def register_event_listener(
         self, port: str, callback: Callable[[EnergyEvent], None]
     ) -> Callable[[], None]:
-        """Subscribe an EventEntity to charging events for ``port``."""
         listeners_map = getattr(self, "_event_listeners", None)
         if listeners_map is None:
             listeners_map = {p: [] for p in PORTS}
@@ -204,7 +187,7 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
 
         for port in shutoff_ports:
             _LOGGER.info(
-                "AD1204U %s port %s reached Wh charge limit; turning port off",
+                "AD1204U %s port %s reached shutoff threshold; turning port off",
                 self.address,
                 port,
             )
@@ -231,14 +214,13 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
             await self.async_set_port_power(port, False)
         except Exception:  # noqa: BLE001
             _LOGGER.warning(
-                "AD1204U %s failed to shut off port %s after reaching Wh limit",
+                "AD1204U %s failed to shut off port %s",
                 self.address,
                 port,
                 exc_info=True,
             )
 
     def _refresh_energy_snapshot(self) -> None:
-        """Push updated energy/limit metadata to entities immediately."""
         if self.data is None:
             return
         energy_snaps, total_kwh = self._get_energy_manager().snapshots()
@@ -256,13 +238,15 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         await self.async_save_energy_state()
         self._refresh_energy_snapshot()
 
-    # ------------------------------------------------------------ lifecycle
+    async def async_set_low_power_cutoff(self, port: str, cutoff_w: float) -> None:
+        self._get_energy_manager().set_low_power_cutoff(port, cutoff_w)
+        await self.async_save_energy_state()
+        self._refresh_energy_snapshot()
+
     def _on_disconnect(self, client: BleakClient) -> None:
-        """Handle unexpected disconnects."""
         self.hass.loop.call_soon_threadsafe(self._handle_disconnect, client)
 
     def _handle_disconnect(self, client: BleakClient) -> None:
-        """Mark unavailable and clean up a disconnected session on the HA loop."""
         if self._connecting_client is client:
             self._connection_generation += 1
             _LOGGER.debug("AD1204U %s disconnected during setup", self.address)
@@ -286,7 +270,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
     def _handle_session_error(
         self, session: MiSession | None, error: Exception
     ) -> None:
-        """Fail and tear down a session whose notification reader stopped."""
         if session is None or self._session is not session:
             return
         client = self._client
@@ -316,7 +299,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
                 await self._disconnect()
 
     async def async_shutdown(self) -> None:
-        """Stop refreshes and release all BLE resources."""
         await self.async_save_energy_state()
         await super().async_shutdown()
 
@@ -339,7 +321,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
             with suppress(asyncio.CancelledError):
                 await disconnect_task
 
-    # ---------------------------------------------------------- connection
     async def _ensure_connected(self) -> MiSession:
         if self._shutdown_requested:
             raise UpdateFailed("Coordinator is shutting down")
@@ -454,7 +435,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         auth: MiAuthClient | None,
         client: BleakClient,
     ) -> None:
-        """Release a connection that failed or was cancelled during setup."""
         await self._cleanup_resources(
             (
                 ("session", session, "unsubscribe"),
@@ -465,7 +445,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         )
 
     async def _read_firmware_version(self, client: BleakClient) -> str | None:
-        """Read the plain GATT firmware-version characteristic, if present."""
         try:
             raw = await client.read_gatt_char(FIRMWARE_VERSION_UUID)
         except Exception:  # noqa: BLE001
@@ -503,7 +482,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         *,
         context: str | None = None,
     ) -> None:
-        """Best-effort cleanup with a finite timeout for each BLE operation."""
         timeout = min(max(self._connection_timeout, 0.1), 10.0)
         for label, obj, coro_name in resources:
             if obj is None:
@@ -528,7 +506,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
                     exc_info=True,
                 )
 
-    # ------------------------------------------------------------ writes
     async def async_set_property(
         self,
         siid: int,
@@ -538,14 +515,12 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         u16: bool = False,
         u32: bool = False,
     ) -> None:
-        """Write a single MIOT property under the same lock as polling."""
         await self.async_set_properties(((siid, piid, value, u16, u32),))
 
     async def async_set_properties(
         self,
         items: tuple[tuple[int, int, int | bool, bool, bool], ...],
     ) -> None:
-        """Write one or more MIOT properties atomically under the BLE lock."""
         async with self._lock:
             try:
                 session = await self._ensure_connected()
@@ -588,14 +563,12 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         await self.async_refresh()
 
     async def async_set_port_power(self, port: str, enabled: bool) -> None:
-        """Turn an individual port output on or off via piid 0x10 bitmask."""
         bit = PORT_BIT_INDEX[port]
         current = self.data.port_ctl if self.data and self.data.port_ctl is not None else 0x0F
         new_val = (current | (1 << bit)) if enabled else (current & ~(1 << bit))
         await self.async_set_property(2, 0x0010, new_val)
 
     async def async_set_protocol_bit(self, bit: int, enabled: bool) -> None:
-        """Toggle a per-port fast-charging protocol bit in piid 0x15."""
         if self.data is None or self.data.protocol_ctl_extend is None:
             raise UpdateFailed("Protocol state not loaded yet")
         current = self.data.protocol_ctl_extend
@@ -604,7 +577,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         await self.async_set_property(2, 0x0015, new_val, u32=True)
 
     async def async_set_countdown(self, port: str, minutes: int) -> None:
-        """Set or clear (0) a hardware power-off countdown timer for ``port``."""
         bit = PORT_BIT_INDEX[port]
         piid = PORT_COUNTDOWN_PIID[port]
         minutes_clamped = max(0, min(1439, int(minutes)))
@@ -624,7 +596,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
             )
         )
 
-    # ----------------------------------------------------------- polling
     async def _async_update_data(self) -> AD1204UData:
         async with self._lock:
             try:
@@ -666,7 +637,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
     def _handle_notification(
         self, session: MiSession | None, plaintext: bytes
     ) -> None:
-        """Merge one app-style property event into the coordinator snapshot."""
         if session is None or self._session is not session:
             return
         try:
@@ -694,7 +664,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         self.hass.loop.call_soon(self._publish_notification_update, session)
 
     def _publish_notification_update(self, session: MiSession) -> None:
-        """Publish all events coalesced during the current event-loop turn."""
         self._notification_publish_pending = False
         if self._session is not session or self._baseline_session is not session:
             return
@@ -703,7 +672,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         )
 
     def _arm_idle_release(self, client: BleakClient) -> None:
-        """Start a one-shot release timer for the current BLE connection."""
         if self._idle_task is not None and not self._idle_task.done():
             self._idle_task.cancel()
         self._idle_task = None
@@ -714,7 +682,6 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         )
 
     async def _idle_release_after(self, client: BleakClient) -> None:
-        """Release one specific BLE connection after its idle lease expires."""
         try:
             await asyncio.sleep(self._idle_release)
             async with self._lock:
