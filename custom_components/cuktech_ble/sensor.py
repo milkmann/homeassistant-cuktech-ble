@@ -56,7 +56,21 @@ def _port_current(port: str) -> Callable[[AD1204UData], float | None]:
     return _get
 
 
-PROTOCOL_OPTIONS = ("idle", "pd", "pd_fixed", "pd_pps", "usb_a", "usb_a_qc", "unknown")
+PROTOCOL_OPTIONS = (
+    "idle",
+    "5v",
+    "pd",
+    "pd_fixed",
+    "pd_pps",
+    "qc",
+    "afc",
+    "fcp",
+    "scp",
+    "ufcs",
+    "usb_a",
+    "usb_a_qc",
+    "unknown",
+)
 
 
 def _port_protocol(port: str) -> Callable[[AD1204UData], str | None]:
@@ -64,6 +78,11 @@ def _port_protocol(port: str) -> Callable[[AD1204UData], str | None]:
         info = data.ports.get(port)
         if info is None:
             return None
+        if not info.in_use:
+            return "idle"
+        negotiated = data.protocols.get(port)
+        if negotiated in PROTOCOL_OPTIONS:
+            return negotiated
         return info.protocol_name if info.protocol_name in PROTOCOL_OPTIONS else "unknown"
     return _get
 

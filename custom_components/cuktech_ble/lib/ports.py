@@ -17,6 +17,7 @@ PROTOCOL_NAMES: dict[int, str] = {
     0x06: "pd",
     0x08: "pd_pps",
     0x0a: "pd_fixed",
+    0x0b: "pd",
     0x30: "pd",
     0x60: "usb_a",
     0x70: "usb_a_qc",
@@ -82,6 +83,40 @@ PDO_KIND_BY_HIGH_BYTE: dict[int, str] = {
     0x07: "pd_fixed",
     0x08: "pd_pps",
 }
+
+# Official Mi Home negotiated protocol codes carried in the high byte of each
+# 16-bit half of piid 0x11 (C1/C2) and piid 0x12 (C3/A).
+NEGOTIATED_PROTOCOL_BY_CODE: dict[int, str] = {
+    1: "5v",
+    2: "5v",
+    3: "qc",
+    4: "afc",
+    5: "fcp",
+    6: "scp",
+    7: "pd_fixed",
+    8: "pd_pps",
+    9: "pd_pps",
+    10: "ufcs",
+}
+
+
+def decode_negotiated_protocols(
+    value: int, *, high_port: str, low_port: str
+) -> dict[str, str | None]:
+    """Extract authoritative negotiated protocol names from piid 0x11 / 0x12."""
+    low_half = value & 0xFFFF
+    high_half = (value >> 16) & 0xFFFF
+
+    def _proto(half: int) -> str | None:
+        code = (half >> 8) & 0xFF
+        if code == 0:
+            return None
+        return NEGOTIATED_PROTOCOL_BY_CODE.get(code)
+
+    return {
+        low_port: _proto(low_half),
+        high_port: _proto(high_half),
+    }
 
 
 def decode_pdo_caps(value: int, *, high_port: str, low_port: str) -> dict[str, int | None]:

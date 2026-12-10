@@ -26,6 +26,7 @@ from .lib.ports import (
     PIID_TO_PORT,
     PORTS,
     PortInfo,
+    decode_negotiated_protocols,
     decode_pdo_caps,
     decode_port_info,
 )
@@ -58,6 +59,7 @@ class AD1204UData:
     ports: dict[str, PortInfo] = field(default_factory=dict)
     total_power_w: float = 0.0
     pdo_caps_w: dict[str, int | None] = field(default_factory=dict)
+    protocols: dict[str, str | None] = field(default_factory=dict)
     scene_mode: int | None = None
     screen_save_time: int | None = None
     device_language: int | None = None
@@ -721,12 +723,19 @@ def _build_snapshot(values: dict[tuple[int, int], Any]) -> AD1204UData:
         return None if item is None else int(item.value)
 
     pdo: dict[str, int | None] = {p: None for p in PORTS}
+    protocols: dict[str, str | None] = {p: None for p in PORTS}
     c1c2 = _u32(0x11)
     if c1c2 is not None:
         pdo.update(decode_pdo_caps(c1c2, high_port="c1", low_port="c2"))
+        protocols.update(
+            decode_negotiated_protocols(c1c2, high_port="c1", low_port="c2")
+        )
     c3a = _u32(0x12)
     if c3a is not None:
         pdo.update(decode_pdo_caps(c3a, high_port="c3", low_port="a"))
+        protocols.update(
+            decode_negotiated_protocols(c3a, high_port="c3", low_port="a")
+        )
 
     countdowns: dict[str, int | None] = {
         port: _u16(piid) for port, piid in PORT_COUNTDOWN_PIID.items()
@@ -737,6 +746,7 @@ def _build_snapshot(values: dict[tuple[int, int], Any]) -> AD1204UData:
         ports=ports,
         total_power_w=total,
         pdo_caps_w=pdo,
+        protocols=protocols,
         scene_mode=_u8(5),
         screen_save_time=_u8(6),
         port_ctl=_u8(0x10),

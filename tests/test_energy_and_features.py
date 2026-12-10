@@ -8,7 +8,7 @@ from cuktech_ble.energy import (
     CHARGE_LIMIT_MODE_ONCE,
     EnergyManager,
 )
-from cuktech_ble.ports import PortInfo
+from cuktech_ble.ports import PortInfo, decode_negotiated_protocols, decode_port_info
 
 
 def _port(port: str, *, power_w: float, in_use: bool | None = None) -> PortInfo:
@@ -170,3 +170,23 @@ def test_low_power_cutoff_arms_above_threshold_and_shuts_off_after_debounce() ->
     restored = EnergyManager()
     restored.load_state(mgr.dump_state())
     assert restored.snapshots()[0]["c1"].low_power_cutoff_w == 5.0
+
+
+def test_decode_negotiated_protocols_and_0x0b_fallback() -> None:
+    word_c1c2 = (0x071B << 16) | 0x082D
+    assert decode_negotiated_protocols(word_c1c2, high_port="c1", low_port="c2") == {
+        "c1": "pd_fixed",
+        "c2": "pd_pps",
+    }
+
+    word_c3a = (0x0A1E << 16) | 0x0312
+    assert decode_negotiated_protocols(word_c3a, high_port="c3", low_port="a") == {
+        "c3": "ufcs",
+        "a": "qc",
+    }
+
+    info = decode_port_info("c1", 1527384833)
+    assert info.in_use is True
+    assert info.protocol_name == "pd"
+    assert info.voltage_v == 9.1
+    assert info.current_a == 1.0

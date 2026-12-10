@@ -103,9 +103,15 @@
                 "name": "Protocol",
                 "state": {
                     "idle": "Idle",
+                    "5v": "5V",
                     "pd": "PD",
                     "pd_fixed": "PD Fixed",
                     "pd_pps": "PD PPS",
+                    "qc": "QC",
+                    "afc": "AFC",
+                    "fcp": "FCP",
+                    "scp": "SCP",
+                    "ufcs": "UFCS",
                     "usb_a": "USB-A",
                     "usb_a_qc": "USB-A (QC)",
                     "unknown": "Unknown"
