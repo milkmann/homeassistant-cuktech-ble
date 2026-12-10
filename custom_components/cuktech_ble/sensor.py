@@ -22,10 +22,11 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .lib.ports import PORTS
+
 from . import AD1204UConfigEntry
 from .coordinator import AD1204UData
 from .entity import AD1204UEntity
-from .lib.ports import PORTS
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -80,6 +81,7 @@ def _port_protocol(port: str) -> Callable[[AD1204UData], str | None]:
             return None
         if not info.in_use:
             return "idle"
+        # Prefer the authoritative Mi Home negotiated protocol from piid 17/18.
         negotiated = data.protocols.get(port)
         if negotiated in PROTOCOL_OPTIONS:
             return negotiated
@@ -193,7 +195,7 @@ def _build_descriptions() -> tuple[AD1204USensorDescription, ...]:
                     translation_key="session_energy",
                     native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
                     device_class=SensorDeviceClass.ENERGY,
-                    state_class=SensorStateClass.MEASUREMENT,
+                    state_class=SensorStateClass.TOTAL,
                     suggested_display_precision=2,
                     value_fn=_port_session_wh(port),
                     attr_fn=_port_session_attrs(port),
