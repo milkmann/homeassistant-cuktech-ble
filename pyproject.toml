@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=66"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cuktech-ad1204u"
+version = "1.0.0"
+description = "Local BLE telemetry and control client for the CUKTECH AD1204U charger (Mijia njcuk.fitting.ad1204)."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "bleak>=0.22",
+    "bleak-retry-connector>=3.5",
+    "cryptography>=42",
+]
+
+[project.optional-dependencies]
+test = [
+    "aiohttp>=3.11",
+    "pytest>=8",
+    "ruff>=0.12,<1",
+]
+cloud-token = [
+    "requests>=2.31",
+]
+
+[tool.setuptools]
+package-dir = {"cuktech_ble" = "custom_components/cuktech_ble/lib"}
+packages = [
+    "cuktech_ble",
+    "cuktech_ble.miot",
+    "cuktech_ble.xiaomi",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
