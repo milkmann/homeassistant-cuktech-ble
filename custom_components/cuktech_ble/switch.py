@@ -11,7 +11,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import AD1204UConfigEntry
-from .coordinator import AD1204UCoordinator, AD1204UData, PORT_BIT_INDEX
+from .coordinator import (
+    PROTOCOL_CTRL_BITS,
+    AD1204UCoordinator,
+    AD1204UData,
+    PORT_BIT_INDEX,
+)
 from .entity import AD1204UEntity
 
 
@@ -157,6 +162,9 @@ PROTOCOL_SWITCHES: tuple[AD1204UProtocolSwitchDescription, ...] = (
 )
 
 
+PROTOCOL_GATES: tuple[str, ...] = ("scp", "mipps", "ufcs")
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: AD1204UConfigEntry,
@@ -173,6 +181,7 @@ async def async_setup_entry(
             AD1204UProtocolSwitch(coordinator, description=desc)
             for desc in PROTOCOL_SWITCHES
         ),
+        *(AD1204UProtocolGateSwitch(coordinator, gate=gate) for gate in PROTOCOL_GATES),
     ]
     async_add_entities(entities)
 
@@ -273,3 +282,33 @@ class AD1204UProtocolSwitch(AD1204UEntity, SwitchEntity):
         await self.coordinator.async_set_protocol_bit(
             self.entity_description.bit, False
         )
+
+
+class AD1204UProtocolGateSwitch(AD1204UEntity, SwitchEntity):
+    """Global protocol gate backed by PIID 7 (protocol_ctl) bit toggling."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator: AD1204UCoordinator, *, gate: str) -> None:
+        super().__init__(coordinator)
+        self._gate = gate
+        self._bit = PROTOCOL_CTRL_BITS[gate]
+        self.entity_description = SwitchEntityDescription(
+            key=f"protocol_gate_{gate}",
+            translation_key=f"protocol_gate_{gate}",
+        )
+        self._attr_unique_id = f"{coordinator.address}_protocol_gate_{gate}"
+
+    @property
+    def is_on(self) -> bool | None:
+        data = self.coordinator.data
+        if data is None or data.protocol_ctl is None:
+            return None
+        return bool(data.protocol_ctl & (1 << self._bit))
+
+    async def async_turn_on(self, **kwargs: object) -> None:
+        await self.coordinator.async_set_protocol_gate(self._gate, True)
+
+    async def async_turn_off(self, **kwargs: object) -> None:
+        await self.coordinator.async_set_protocol_gate(self._gate, False)
