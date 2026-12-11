@@ -16,6 +16,7 @@ const I18N = {
     timerLabel: "Timer (min)",
     protocolsLabel: "Protocols",
     offBtn: "Off",
+    alwaysBtn: "Always",
     totalOutput: "TOTAL OUTPUT",
     hwSettings: "SETTINGS",
     screenIdle: "Idle screen off",
@@ -38,6 +39,7 @@ const I18N = {
     timerLabel: "Таймер (мин)",
     protocolsLabel: "Протоколы",
     offBtn: "Выкл",
+    alwaysBtn: "Всегда",
     totalOutput: "ОБЩАЯ МОЩНОСТЬ",
     hwSettings: "НАСТРОЙКИ",
     screenIdle: "Гасить экран",
@@ -60,6 +62,7 @@ const I18N = {
     timerLabel: "Таймер (хв)",
     protocolsLabel: "Протоколи",
     offBtn: "Вимк",
+    alwaysBtn: "Завжди",
     totalOutput: "ЗАГАЛЬНА ПОТУЖНІСТЬ",
     hwSettings: "НАЛАШТУВАННЯ",
     screenIdle: "Гасити екран",
@@ -1023,8 +1026,11 @@ class CuktechChargerCardMinimal extends HTMLElement {
   _openDevicePage(portKey) {
     const prefix = this._resolvePrefix();
     const deviceId = this._findDeviceId([
-      this._portSwitchEntity(portKey, prefix),
       this._entityId("sensor", `${portKey}_power`, prefix),
+      this._entityId("sensor", `${portKey}_voltage`, prefix),
+      this._entityId("sensor", `${portKey}_session_energy`, prefix),
+      this._entityId("number", `${portKey}_power_off_timer`, prefix),
+      this._portSwitchEntity(portKey, prefix),
       this._entityId("sensor", "total_power", prefix),
     ]);
     this._navigate(deviceId ? `/config/devices/device/${deviceId}` : "/config/devices");
@@ -1132,7 +1138,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
                 <div class="tft-big-center" id="tft-big-click">
                   <span class="tft-big-label" id="tft-big-label">TOTAL OUTPUT</span>
                   <div class="tft-big-val"><span id="tft-big-w">0</span><span style="font-size:16px;color:#8e8e93;margin-left:2px;">W</span></div>
-                  <span class="tft-big-sub" id="tft-big-sub">0.000 kWh</span>
+                  <span class="tft-big-sub" id="tft-big-sub">0.0 Wh</span>
                 </div>
               </div>
 
@@ -1199,6 +1205,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
                     ${p.autoOffPresets
                       .map((w) => `<button type="button" class="mini-chip" data-autooff="${p.key}:${w}">${w}W</button>`)
                       .join("")}
+                    <button type="button" class="mini-chip" data-limit-mode="${p.key}" id="limit-mode-${p.key}">Always</button>
                   </div>
                 </div>
                 <div class="drawer-row">
@@ -1329,6 +1336,19 @@ class CuktechChargerCardMinimal extends HTMLElement {
       });
     });
 
+    root.querySelectorAll("[data-limit-mode]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const port = btn.getAttribute("data-limit-mode");
+        const st = this._state("select", `${port}_charge_limit_mode`);
+        const nextOpt = st?.state === "always" ? "once" : "always";
+        this._callService("select", "select_option", {
+          entity_id: this._entityId("select", `${port}_charge_limit_mode`),
+          option: nextOpt,
+        });
+      });
+    });
+
     root.querySelectorAll("[data-timer]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1385,6 +1405,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
         this._state("sensor", `${p.key}_pdo_cap`, prefix)?.state,
         this._state("sensor", `${p.key}_session_energy`, prefix)?.state,
         this._hass.states[aoId]?.state,
+        this._state("select", `${p.key}_charge_limit_mode`, prefix)?.state,
         this._state("number", `${p.key}_power_off_timer`, prefix)?.state,
         p.protocols.map((pr) => this._state("switch", pr.suffix, prefix)?.state),
       ];
@@ -1442,9 +1463,12 @@ class CuktechChargerCardMinimal extends HTMLElement {
     const bigLblEl = root.getElementById("tft-big-label");
     if (bigLblEl) bigLblEl.textContent = this._t("totalOutput");
 
-    const totalEnergy = this._num("total_energy", 0, prefix);
+    const totalEnergyWh = this._num("total_energy", 0, prefix) * 1000;
     const bigSubEl = root.getElementById("tft-big-sub");
-    if (bigSubEl) bigSubEl.textContent = `${totalEnergy.toFixed(3)} kWh`;
+    if (bigSubEl) {
+      const formattedTotalWh = totalEnergyWh >= 100 ? totalEnergyWh.toFixed(0) : totalEnergyWh.toFixed(1);
+      bigSubEl.textContent = `${formattedTotalWh} ${this._t("sessionUnit")}`;
+    }
 
     const sceneRaw = sceneSt?.state || "";
     const sceneText =
@@ -1593,6 +1617,13 @@ class CuktechChargerCardMinimal extends HTMLElement {
         if (targetVal === 0) chip.textContent = this._t("offBtn");
         chip.classList.toggle("is-selected", Number.isFinite(autoOffVal) && Math.round(autoOffVal) === targetVal);
       });
+
+      const limitModeEl = root.getElementById(`limit-mode-${p.key}`);
+      if (limitModeEl) {
+        const limitModeSt = this._state("select", `${p.key}_charge_limit_mode`, prefix);
+        limitModeEl.textContent = this._t("alwaysBtn");
+        limitModeEl.classList.toggle("is-selected", limitModeSt?.state === "always");
+      }
 
       const timerVal = this._numState("number", `${p.key}_power_off_timer`, 0, prefix);
       card?.querySelectorAll("[data-timer]").forEach((chip) => {
