@@ -1,5 +1,6 @@
 const CARD_TAG = "cuktech-charger-card-minimal";
-const CARD_VERSION = "1.2.0b2";
+const EDITOR_TAG = "cuktech-charger-card-minimal-editor";
+const CARD_VERSION = "1.2.0b5";
 const LANG_ORDER = ["en", "ru", "uk"];
 const LANG_STORAGE_KEY = "cuktech_card_minimal_lang";
 
@@ -26,6 +27,11 @@ const I18N = {
     powerUnit: "W",
     minUnit: "m",
     notFound: "Entity prefix not found",
+    cfgShowHeader: "Show header",
+    cfgShowPorts: "Show ports list",
+    cfgShowShell: "Show device shell",
+    cfgShowActive: "Show active status",
+    cfgShowLang: "Show language button",
   },
   ru: {
     code: "RU",
@@ -49,6 +55,11 @@ const I18N = {
     powerUnit: "Вт",
     minUnit: "м",
     notFound: "Сущности не найдены",
+    cfgShowHeader: "Отображать шапку",
+    cfgShowPorts: "Отображать список портов",
+    cfgShowShell: "Отображать корпус",
+    cfgShowActive: "Отображать статус Актив",
+    cfgShowLang: "Отображать язык",
   },
   uk: {
     code: "UK",
@@ -72,6 +83,11 @@ const I18N = {
     powerUnit: "Вт",
     minUnit: "хв",
     notFound: "Сутності не знайдено",
+    cfgShowHeader: "Відображати шапку",
+    cfgShowPorts: "Відображати список портів",
+    cfgShowShell: "Відображати корпус",
+    cfgShowActive: "Відображати статус Актив",
+    cfgShowLang: "Відображати мову",
   },
 };
 
@@ -80,6 +96,7 @@ const PORTS = [
     key: "c1",
     short: "C1",
     label: "USB-C1",
+    area: "c1",
     maxW: 120,
     accent: "#e88b4a",
     autoOffPresets: [5, 10, 15],
@@ -93,6 +110,7 @@ const PORTS = [
     key: "c2",
     short: "C2",
     label: "USB-C2",
+    area: "c2",
     maxW: 120,
     accent: "#64a8d8",
     autoOffPresets: [5, 10, 15],
@@ -106,6 +124,7 @@ const PORTS = [
     key: "c3",
     short: "C3",
     label: "USB-C3",
+    area: "c3",
     maxW: 33,
     accent: "#64a8d8",
     autoOffPresets: [3, 5, 10],
@@ -118,6 +137,7 @@ const PORTS = [
     key: "usb_a",
     short: "A",
     label: "USB-A",
+    area: "a1",
     maxW: 33,
     accent: "#d4b84a",
     autoOffPresets: [3, 5, 10],
@@ -207,6 +227,10 @@ const CARD_CSS = `
     font-family: var(--ha-font-family-body, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
     user-select: none;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  .is-hidden {
+    display: none !important;
   }
 
   .header {
@@ -309,47 +333,67 @@ const CARD_CSS = `
     display: inline-flex;
   }
 
+  /* Горизонтальный корпус устройства с дисплеем 3x2 и кнопкой "=" справа */
   .charger-stage {
     display: flex;
     flex-direction: column;
+    justify-content: center;
     align-items: center;
+    width: 100%;
     padding: 4px 0 16px;
   }
 
   .charger-shell {
     position: relative;
     width: 100%;
-    max-width: 184px;
-    padding: 6px;
-    border-radius: 22px;
-    background: linear-gradient(160deg, #2c2c2e 0%, #1c1c1e 60%, #141416 100%);
+    max-width: 440px;
+    aspect-ratio: 2.5 / 1;
+    min-height: 158px;
+    padding: 8px 0 8px 8px;
+    border-radius: 20px 8px 8px 20px;
+    background: linear-gradient(155deg, #2a2a2e 0%, #1e1e21 50%, #161618 100%);
+    box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.06), 0 10px 24px rgba(0, 0, 0, 0.3);
+    box-sizing: border-box;
+    overflow: hidden;
+    display: flex;
+    align-items: stretch;
     transition: opacity 0.3s ease;
   }
 
   :host([data-theme="light"]) .charger-shell {
-    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16);
+    box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.12), 0 10px 24px rgba(15, 23, 42, 0.16);
   }
 
   .charger-stage.is-offline .charger-shell {
     opacity: 0.5;
   }
 
-  .tft-screen {
+  .panel-face {
+    flex: 1;
     background: #09090b;
-    border-radius: 16px;
-    padding: 10px 8px 8px;
-    min-height: 178px;
+    border-radius: 14px 0 0 14px;
+    display: flex;
+    align-items: stretch;
+    padding: 6px 0 6px 6px;
+    box-sizing: border-box;
+    overflow: hidden;
+  }
+
+  .tft-section {
+    flex: 0 0 61%;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
+    box-sizing: border-box;
+    padding: 2px 4px 2px 2px;
+    border-right: 1px solid rgba(255, 255, 255, 0.02);
+    touch-action: pan-y;
   }
 
   .tft-page {
     display: none;
-    flex-direction: column;
-    justify-content: space-between;
-    height: 148px;
-    min-height: 148px;
+    flex: 1;
+    min-height: 0;
     box-sizing: border-box;
   }
 
@@ -357,23 +401,41 @@ const CARD_CSS = `
     display: flex;
   }
 
-  .tft-top {
+  .tft-grid-3x2 {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(2, 1fr);
+    grid-template-areas:
+      "summary summary a1"
+      "c1      c2      c3";
+    gap: 5px;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .tft-summary-box {
+    grid-area: summary;
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
-    margin-bottom: 8px;
-    padding: 0 2px;
-    flex-shrink: 0;
+    gap: 8px;
+    padding: 5px 8px 5px 10px;
+    background: none !important;
+    border: none !important;
+    box-shadow: none !important;
+    min-width: 0;
   }
 
   .tft-total-wrap {
     display: flex;
     align-items: baseline;
-    gap: 3px;
+    justify-content: center;
+    gap: 2px;
+    margin: 0 auto;
     cursor: pointer;
-    border-radius: 6px;
-    padding: 1px 3px;
-    margin: -1px -3px;
+    border-radius: 5px;
+    padding: 2px 4px;
     transition: background 0.15s ease;
   }
 
@@ -382,7 +444,7 @@ const CARD_CSS = `
   }
 
   .tft-total-val {
-    font-size: 26px;
+    font-size: 30px;
     line-height: 0.95;
     font-weight: 700;
     letter-spacing: -0.03em;
@@ -391,29 +453,29 @@ const CARD_CSS = `
   }
 
   .tft-total-unit {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: #8e8e93;
   }
 
-  .tft-right-meta {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 4px;
-  }
-
   .tft-mode-btn {
-    font-size: 8px;
+    flex-shrink: 0;
+    align-self: flex-start;
+    margin-top: 0;
+    font-size: 7.5px;
     font-weight: 600;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.05em;
     color: #8e8e93;
     background: rgba(255, 255, 255, 0.06);
     border: none;
     border-radius: 4px;
-    padding: 2px 5px;
+    padding: 3px 6px;
     cursor: pointer;
     font-family: inherit;
+    white-space: nowrap;
+    max-width: 74px;
+    overflow: hidden;
+    text-overflow: ellipsis;
     transition: background 0.15s ease, color 0.15s ease;
   }
 
@@ -422,29 +484,23 @@ const CARD_CSS = `
     color: #ffffff;
   }
 
-  .tft-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 5px;
-    flex: 1;
-    align-content: stretch;
-  }
-
   .tft-cell {
     position: relative;
-    border-radius: 8px;
+    border-radius: 7px;
     overflow: hidden;
-    background: rgba(255, 255, 255, 0.04);
-    padding: 5px 6px;
+    background: rgba(255, 255, 255, 0.045);
+    padding: 7px 8px;
     cursor: pointer;
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: space-between;
+    min-width: 0;
+    min-height: 0;
     transition: background 0.15s ease, opacity 0.2s ease;
   }
 
   .tft-cell:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.085);
   }
 
   .tft-cell.is-off {
@@ -452,16 +508,16 @@ const CARD_CSS = `
   }
 
   .tft-cell.is-active {
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.085);
   }
 
   .tft-cell-bar {
     position: absolute;
     left: 0;
     bottom: 0;
-    height: 2px;
+    height: 2.5px;
     background: var(--p-accent, #ffffff);
-    opacity: 0.85;
+    opacity: 0.9;
     transition: width 0.3s ease;
   }
 
@@ -469,10 +525,10 @@ const CARD_CSS = `
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 9px;
+    gap: 3px;
+    font-size: 9.5px;
     font-weight: 600;
     color: #8e8e93;
-    margin-bottom: 1px;
     line-height: 1.15;
   }
 
@@ -482,7 +538,7 @@ const CARD_CSS = `
   }
 
   .tft-cell-w {
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 700;
     color: #ffffff;
     font-variant-numeric: tabular-nums;
@@ -491,11 +547,14 @@ const CARD_CSS = `
   }
 
   .tft-cell-sub {
-    font-size: 8.5px;
-    color: #8e8e93;
+    font-size: 9px;
+    letter-spacing: -0.02em;
+    color: #a1a1aa;
     font-variant-numeric: tabular-nums;
-    margin-top: 1px;
     line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .tft-big-center {
@@ -510,25 +569,41 @@ const CARD_CSS = `
   }
 
   .tft-big-label {
-    font-size: 8.5px;
+    font-size: 9.5px;
     font-weight: 600;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.09em;
     color: #8e8e93;
   }
 
   .tft-big-val {
-    font-size: 36px;
+    font-size: 32px;
     font-weight: 700;
     letter-spacing: -0.03em;
     color: #ffffff;
     font-variant-numeric: tabular-nums;
-    line-height: 1;
+    line-height: 1.05;
   }
 
   .tft-big-sub {
-    font-size: 10px;
-    color: #8e8e93;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #a1a1aa;
     font-variant-numeric: tabular-nums;
+  }
+
+  .tft-page-2-layout {
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .tft-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    margin-bottom: 4px;
+    padding-left: 10px;
+    flex-shrink: 0;
   }
 
   .tft-settings-list {
@@ -536,24 +611,27 @@ const CARD_CSS = `
     flex-direction: column;
     justify-content: space-between;
     flex: 1;
-    gap: 5px;
-    margin-top: 2px;
+    gap: 4px;
+    min-height: 0;
   }
 
   .tft-set-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    background: rgba(255, 255, 255, 0.04);
+    gap: 6px;
+    background: rgba(255, 255, 255, 0.045);
     border-radius: 6px;
-    padding: 5px 7px;
-    font-size: 9.5px;
-    color: #d4d4d8;
+    padding: 4px 8px;
+    font-size: 10.5px;
+    color: #e4e4e7;
     cursor: pointer;
     border: none;
     font-family: inherit;
     text-align: left;
     flex: 1;
+    min-height: 0;
+    transition: background 0.15s ease;
   }
 
   .tft-set-row:hover {
@@ -567,21 +645,17 @@ const CARD_CSS = `
   .tft-set-val {
     font-weight: 700;
     color: #ffffff;
-    font-size: 9px;
-  }
-
-  .tft-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-top: 7px;
-    padding: 0 2px;
-    flex-shrink: 0;
+    font-size: 9.5px;
+    white-space: nowrap;
   }
 
   .tft-dots {
     display: flex;
+    justify-content: center;
+    align-items: center;
     gap: 4px;
+    margin-top: 4px;
+    flex-shrink: 0;
   }
 
   .tft-dot {
@@ -598,19 +672,198 @@ const CARD_CSS = `
     background: #ffffff;
   }
 
-  .tft-next-btn {
-    background: none;
-    border: none;
-    color: #8e8e93;
-    font-size: 10px;
-    font-weight: 700;
-    cursor: pointer;
-    padding: 0 2px;
-    letter-spacing: 0.05em;
+  .controls-section {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 8px 12px;
+    min-height: 84px;
   }
 
-  .tft-next-btn:hover {
-    color: #ffffff;
+  .tft-next-btn {
+    background: transparent;
+    border: none;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    width: 96px;
+    height: 76px;
+    min-width: 96px;
+    min-height: 76px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    cursor: pointer;
+    padding: 10px;
+    box-sizing: border-box;
+    border-radius: 12px;
+    transition: transform 0.1s ease;
+  }
+
+  .tft-next-btn:hover,
+  .tft-next-btn:focus,
+  .tft-next-btn:focus-visible {
+    background: transparent;
+    outline: none;
+  }
+
+  .tft-next-btn:active {
+    background: transparent;
+    transform: scale(0.95);
+  }
+
+  .eq-bar {
+    display: block;
+    box-sizing: border-box;
+    width: 56px;
+    height: 4px;
+    min-height: 4px;
+    max-height: 4px;
+    flex: 0 0 4px;
+    border-radius: 2px;
+    background: #ffffff;
+    transform: none;
+    pointer-events: none;
+    transition: transform 0.1s ease;
+  }
+
+  .tft-next-btn:hover .eq-bar,
+  .tft-next-btn:focus .eq-bar,
+  .tft-next-btn:focus-visible .eq-bar {
+    background: #ffffff;
+  }
+
+  /* Режим без корпуса (show_shell: false) — фиксированный размер экрана и всех страниц */
+  .charger-stage.is-frameless .charger-shell {
+    max-width: 196px;
+    width: 196px;
+    height: 222px;
+    min-height: 222px;
+    max-height: 222px;
+    aspect-ratio: auto;
+    padding: 0;
+    border-radius: 16px;
+    background: #09090b;
+    box-shadow: none;
+    overflow: hidden;
+  }
+
+  .charger-stage.is-frameless .panel-face {
+    width: 100%;
+    height: 100%;
+    padding: 10px 8px 8px;
+    border-radius: 16px;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .charger-stage.is-frameless .tft-section {
+    flex: 0 0 162px;
+    width: 100%;
+    height: 162px;
+    min-height: 162px;
+    max-height: 162px;
+    padding: 0;
+    border-right: none;
+    overflow: hidden;
+  }
+
+  .charger-stage.is-frameless .tft-page {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .charger-stage.is-frameless .tft-grid-3x2 {
+    width: 100%;
+    height: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    grid-template-rows: auto 1fr 1fr;
+    grid-template-areas:
+      "summary summary"
+      "c1      c2"
+      "c3      a1";
+    gap: 5px;
+  }
+
+  .charger-stage.is-frameless .tft-summary-box {
+    padding: 2px 4px 4px;
+    background: none;
+  }
+
+  .charger-stage.is-frameless .tft-total-wrap {
+    margin: 0;
+    padding: 1px 3px;
+  }
+
+  .charger-stage.is-frameless .tft-total-val {
+    font-size: 24px;
+  }
+
+  .charger-stage.is-frameless .tft-cell {
+    padding: 5px 6px;
+    border-radius: 8px;
+  }
+
+  .charger-stage.is-frameless .tft-cell-w {
+    font-size: 13px;
+  }
+
+  .charger-stage.is-frameless .tft-cell-sub {
+    font-size: 8.5px;
+  }
+
+  .charger-stage.is-frameless .tft-dots {
+    display: flex;
+    margin-top: 4px;
+  }
+
+  .charger-stage.is-frameless .controls-section {
+    flex: 0 0 38px;
+    width: 100%;
+    height: 38px;
+    min-height: 38px;
+    max-height: 38px;
+    padding: 2px 4px 0;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .charger-stage.is-frameless .tft-next-btn {
+    width: 64px;
+    height: 28px;
+    min-width: 64px;
+    min-height: 28px;
+    padding: 4px;
+    gap: 5px;
+    transform: none;
+    background: transparent;
+  }
+
+  .charger-stage.is-frameless .tft-next-btn:hover,
+  .charger-stage.is-frameless .tft-next-btn:focus,
+  .charger-stage.is-frameless .tft-next-btn:focus-visible,
+  .charger-stage.is-frameless .tft-next-btn:active {
+    background: transparent;
+    outline: none;
+  }
+
+  .charger-stage.is-frameless .tft-next-btn:active {
+    transform: scale(0.95);
+  }
+
+  .charger-stage.is-frameless .eq-bar {
+    width: 34px;
+    height: 2px;
+    min-height: 2px;
+    max-height: 2px;
+    flex: 0 0 2px;
+    border-radius: 1px;
   }
 
   .ports-list {
@@ -823,6 +1076,272 @@ const CARD_CSS = `
   }
 `;
 
+const EDITOR_CSS = `
+  .editor-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 6px 2px;
+    color: var(--primary-text-color, #f5f5f7);
+    font-family: var(--ha-font-family-body, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+  }
+
+  .checks-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--secondary-background-color, rgba(255, 255, 255, 0.04));
+  }
+
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .check-row input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--primary-color, #03a9f4);
+    cursor: pointer;
+    margin: 0;
+  }
+
+  .fields-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 10px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--secondary-text-color, #9ca3af);
+  }
+
+  .field input,
+  .field select {
+    padding: 7px 9px;
+    border-radius: 8px;
+    border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.14));
+    background: var(--card-background-color, #18181b);
+    color: var(--primary-text-color, #f5f5f7);
+    font-size: 13px;
+    font-family: inherit;
+  }
+`;
+
+class CuktechChargerCardMinimalEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._rendered = false;
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+  }
+
+  setConfig(config) {
+    this._config = {
+      title: "CUKTECH 10 ULTRA",
+      show_header: true,
+      show_active: true,
+      show_lang: true,
+      show_ports: true,
+      show_shell: true,
+      theme: "auto",
+      ...(config || {}),
+    };
+    if (!this._rendered) {
+      this._render();
+    } else {
+      this._syncValues();
+    }
+  }
+
+  _t(key) {
+    const lang = LANG_ORDER.includes(this._config.language) ? this._config.language : "ru";
+    const dict = I18N[lang] || I18N.ru;
+    return dict[key] || I18N.en[key] || key;
+  }
+
+  _render() {
+    this._rendered = true;
+    this.shadowRoot.innerHTML = `
+      <style>${EDITOR_CSS}</style>
+      <div class="editor-wrap">
+        <div class="checks-group">
+          <label class="check-row">
+            <input type="checkbox" id="ed-show-header" />
+            <span id="ed-lbl-header">${this._t("cfgShowHeader")}</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="ed-show-active" />
+            <span id="ed-lbl-active">${this._t("cfgShowActive")}</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="ed-show-lang" />
+            <span id="ed-lbl-lang">${this._t("cfgShowLang")}</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="ed-show-ports" />
+            <span id="ed-lbl-ports">${this._t("cfgShowPorts")}</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="ed-show-shell" />
+            <span id="ed-lbl-shell">${this._t("cfgShowShell")}</span>
+          </label>
+        </div>
+
+        <div class="fields-grid">
+          <label class="field">
+            <span>Prefix</span>
+            <input type="text" id="ed-prefix" placeholder="auto" />
+          </label>
+          <label class="field">
+            <span>Title</span>
+            <input type="text" id="ed-title" placeholder="CUKTECH 10 ULTRA" />
+          </label>
+          <label class="field">
+            <span>Theme</span>
+            <select id="ed-theme">
+              <option value="auto">auto</option>
+              <option value="dark">dark</option>
+              <option value="light">light</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Language</span>
+            <select id="ed-language">
+              <option value="">auto</option>
+              <option value="ru">ru</option>
+              <option value="en">en</option>
+              <option value="uk">uk</option>
+            </select>
+          </label>
+        </div>
+      </div>
+    `;
+
+    const emitUpdate = (mutator) => {
+      const next = { ...this._config };
+      mutator(next);
+      this._config = next;
+      this._syncValues();
+      this.dispatchEvent(
+        new CustomEvent("config-changed", {
+          bubbles: true,
+          composed: true,
+          detail: { config: next },
+        })
+      );
+    };
+
+    this.shadowRoot.getElementById("ed-show-header")?.addEventListener("change", (e) => {
+      emitUpdate((cfg) => {
+        cfg.show_header = Boolean(e.target.checked);
+      });
+    });
+
+    this.shadowRoot.getElementById("ed-show-active")?.addEventListener("change", (e) => {
+      emitUpdate((cfg) => {
+        cfg.show_active = Boolean(e.target.checked);
+      });
+    });
+
+    this.shadowRoot.getElementById("ed-show-lang")?.addEventListener("change", (e) => {
+      emitUpdate((cfg) => {
+        cfg.show_lang = Boolean(e.target.checked);
+      });
+    });
+
+    this.shadowRoot.getElementById("ed-show-ports")?.addEventListener("change", (e) => {
+      emitUpdate((cfg) => {
+        cfg.show_ports = Boolean(e.target.checked);
+      });
+    });
+
+    this.shadowRoot.getElementById("ed-show-shell")?.addEventListener("change", (e) => {
+      emitUpdate((cfg) => {
+        cfg.show_shell = Boolean(e.target.checked);
+      });
+    });
+
+    this.shadowRoot.getElementById("ed-prefix")?.addEventListener("input", (e) => {
+      const val = e.target.value.trim();
+      emitUpdate((cfg) => {
+        if (val) cfg.prefix = val;
+        else delete cfg.prefix;
+      });
+    });
+
+    this.shadowRoot.getElementById("ed-title")?.addEventListener("input", (e) => {
+      emitUpdate((cfg) => {
+        cfg.title = e.target.value;
+      });
+    });
+
+    this.shadowRoot.getElementById("ed-theme")?.addEventListener("change", (e) => {
+      emitUpdate((cfg) => {
+        cfg.theme = e.target.value;
+      });
+    });
+
+    this.shadowRoot.getElementById("ed-language")?.addEventListener("change", (e) => {
+      emitUpdate((cfg) => {
+        if (e.target.value) cfg.language = e.target.value;
+        else delete cfg.language;
+      });
+    });
+
+    this._syncValues();
+  }
+
+  _syncValues() {
+    const root = this.shadowRoot;
+    const hEl = root.getElementById("ed-show-header");
+    const aEl = root.getElementById("ed-show-active");
+    const lEl = root.getElementById("ed-show-lang");
+    const pEl = root.getElementById("ed-show-ports");
+    const sEl = root.getElementById("ed-show-shell");
+    if (hEl) hEl.checked = this._config.show_header !== false;
+    if (aEl) aEl.checked = this._config.show_active !== false;
+    if (lEl) lEl.checked = this._config.show_lang !== false;
+    if (pEl) pEl.checked = this._config.show_ports !== false;
+    if (sEl) sEl.checked = this._config.show_shell !== false;
+
+    const lblH = root.getElementById("ed-lbl-header");
+    const lblA = root.getElementById("ed-lbl-active");
+    const lblL = root.getElementById("ed-lbl-lang");
+    const lblP = root.getElementById("ed-lbl-ports");
+    const lblS = root.getElementById("ed-lbl-shell");
+    if (lblH) lblH.textContent = this._t("cfgShowHeader");
+    if (lblA) lblA.textContent = this._t("cfgShowActive");
+    if (lblL) lblL.textContent = this._t("cfgShowLang");
+    if (lblP) lblP.textContent = this._t("cfgShowPorts");
+    if (lblS) lblS.textContent = this._t("cfgShowShell");
+
+    const preEl = root.getElementById("ed-prefix");
+    const titEl = root.getElementById("ed-title");
+    const thmEl = root.getElementById("ed-theme");
+    const lngEl = root.getElementById("ed-language");
+    if (preEl && root.activeElement !== preEl) preEl.value = this._config.prefix || this._config.device_prefix || "";
+    if (titEl && root.activeElement !== titEl) titEl.value = this._config.title || "";
+    if (thmEl) thmEl.value = this._config.theme || "auto";
+    if (lngEl) lngEl.value = this._config.language || "";
+  }
+}
+
 class CuktechChargerCardMinimal extends HTMLElement {
   constructor() {
     super();
@@ -833,17 +1352,34 @@ class CuktechChargerCardMinimal extends HTMLElement {
     this._tftPage = 0;
     this._lastSig = null;
     this._lang = this._loadLang();
+    this._swipeStartX = null;
+    this._swipeStartY = null;
+    this._suppressClick = false;
+  }
+
+  static getConfigElement() {
+    return document.createElement(EDITOR_TAG);
   }
 
   static getStubConfig() {
     return {
       title: "CUKTECH 10 ULTRA",
+      show_header: true,
+      show_active: true,
+      show_lang: true,
+      show_ports: true,
+      show_shell: true,
     };
   }
 
   setConfig(config) {
     this._config = {
       title: "CUKTECH 10 ULTRA",
+      show_header: true,
+      show_active: true,
+      show_lang: true,
+      show_ports: true,
+      show_shell: true,
       ...(config || {}),
     };
     if (this._config.language && I18N[this._config.language]) {
@@ -851,6 +1387,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
     }
     this._lastSig = null;
     this._renderSkeleton();
+    this._applyVisibility();
     this._update();
   }
 
@@ -860,7 +1397,11 @@ class CuktechChargerCardMinimal extends HTMLElement {
   }
 
   getCardSize() {
-    return 6;
+    let size = 1;
+    if (this._config.show_header !== false) size += 1;
+    if (this._config.show_shell !== false) size += 2;
+    if (this._config.show_ports !== false) size += 4;
+    return size;
   }
 
   getGridOptions() {
@@ -1076,10 +1617,41 @@ class CuktechChargerCardMinimal extends HTMLElement {
     }
   }
 
-  _cycleTftPage() {
-    this._tftPage = (this._tftPage + 1) % 3;
+  _setTftPage(pageIdx) {
+    const next = ((pageIdx % 3) + 3) % 3;
+    if (next === this._tftPage) return;
+    this._tftPage = next;
     this._lastSig = null;
     this._update();
+  }
+
+  _cycleTftPage() {
+    this._setTftPage(this._tftPage + 1);
+  }
+
+  _applyVisibility() {
+    if (!this._initialized) return;
+    const root = this.shadowRoot;
+    const showHeader = this._config.show_header !== false;
+    const showActive = this._config.show_active !== false;
+    const showLang = this._config.show_lang !== false;
+    const showPorts = this._config.show_ports !== false;
+    const showShell = this._config.show_shell !== false;
+
+    root.getElementById("card-header")?.classList.toggle("is-hidden", !showHeader);
+    root.getElementById("brand-sub")?.classList.toggle("is-hidden", !showActive);
+    root.getElementById("lang-btn")?.classList.toggle("is-hidden", !showLang);
+    root.getElementById("ports-list")?.classList.toggle("is-hidden", !showPorts);
+
+    const stage = root.getElementById("charger-stage");
+    if (stage) {
+      stage.classList.toggle("is-frameless", !showShell);
+    }
+
+    const nextBtn = root.getElementById("tft-next-btn");
+    if (nextBtn && !nextBtn.querySelector(".eq-bar")) {
+      nextBtn.innerHTML = `<span class="eq-bar"></span><span class="eq-bar"></span>`;
+    }
   }
 
   _renderSkeleton() {
@@ -1089,7 +1661,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <style>${CARD_CSS}</style>
       <ha-card>
-        <div class="header">
+        <div class="header" id="card-header">
           <div class="brand">
             <span class="brand-title" id="brand-title">CUKTECH 10 ULTRA</span>
             <span class="brand-sub" id="brand-sub">0 ACTIVE</span>
@@ -1105,70 +1677,74 @@ class CuktechChargerCardMinimal extends HTMLElement {
         </div>
 
         <div class="charger-stage" id="charger-stage">
-          <div class="charger-shell">
-            <div class="tft-screen">
-              <div class="tft-page is-active" id="tft-page-0">
-                <div class="tft-top">
-                  <div class="tft-total-wrap" id="tft-total-click">
-                    <span class="tft-total-val" id="tft-total-val">0</span>
-                    <span class="tft-total-unit">W</span>
-                  </div>
-                  <div class="tft-right-meta">
-                    <button type="button" class="tft-mode-btn" id="tft-scene-btn">AI MODE</button>
-                  </div>
-                </div>
-                <div class="tft-grid" id="tft-grid">
-                  ${PORTS.map(
-                    (p) => `
-                    <div class="tft-cell" style="--p-accent:${p.accent}" data-port="${p.key}" id="tft-cell-${p.key}">
-                      <div class="tft-cell-bar" id="tft-bar-${p.key}" style="width:0%"></div>
-                      <div class="tft-cell-head">
-                        <span class="tft-cell-port">${p.short}</span>
-                        <span id="tft-proto-${p.key}">IDLE</span>
+          <div class="charger-shell" id="charger-shell">
+            <div class="panel-face">
+              <div class="tft-section" id="tft-section">
+                <div class="tft-page is-active" id="tft-page-0">
+                  <div class="tft-grid-3x2" id="tft-grid">
+                    <div class="tft-summary-box">
+                      <div class="tft-total-wrap" id="tft-total-click">
+                        <span class="tft-total-val" id="tft-total-val">0</span>
+                        <span class="tft-total-unit">W</span>
                       </div>
-                      <div class="tft-cell-w" id="tft-w-${p.key}">0W</div>
-                      <div class="tft-cell-sub" id="tft-va-${p.key}">0.0V · 0.0A</div>
+                      <button type="button" class="tft-mode-btn" id="tft-scene-btn">AI MODE</button>
                     </div>
-                  `
-                  ).join("")}
+                    ${PORTS.map(
+                      (p) => `
+                      <div class="tft-cell" style="grid-area:${p.area};--p-accent:${p.accent}" data-port="${p.key}" id="tft-cell-${p.key}">
+                        <div class="tft-cell-bar" id="tft-bar-${p.key}" style="width:0%"></div>
+                        <div class="tft-cell-head">
+                          <span class="tft-cell-port">${p.short}</span>
+                          <span id="tft-proto-${p.key}">IDLE</span>
+                        </div>
+                        <div class="tft-cell-w" id="tft-w-${p.key}">0W</div>
+                        <div class="tft-cell-sub" id="tft-va-${p.key}">0.0V·0.0A</div>
+                      </div>
+                    `
+                    ).join("")}
+                  </div>
                 </div>
-              </div>
 
-              <div class="tft-page" id="tft-page-1">
-                <div class="tft-big-center" id="tft-big-click">
-                  <span class="tft-big-label" id="tft-big-label">TOTAL OUTPUT</span>
-                  <div class="tft-big-val"><span id="tft-big-w">0</span><span style="font-size:16px;color:#8e8e93;margin-left:2px;">W</span></div>
-                  <span class="tft-big-sub" id="tft-big-sub">0.0 Wh</span>
+                <div class="tft-page" id="tft-page-1">
+                  <div class="tft-big-center" id="tft-big-click">
+                    <span class="tft-big-label" id="tft-big-label">TOTAL OUTPUT</span>
+                    <div class="tft-big-val"><span id="tft-big-w">0</span><span style="font-size:15px;color:#8e8e93;margin-left:3px;">W</span></div>
+                    <span class="tft-big-sub" id="tft-big-sub">0.0 Wh</span>
+                  </div>
                 </div>
-              </div>
 
-              <div class="tft-page" id="tft-page-2">
-                <div class="tft-top" style="margin-bottom:6px;">
-                  <span class="tft-big-label" id="tft-hw-title">SETTINGS</span>
+                <div class="tft-page tft-page-2-layout" id="tft-page-2">
+                  <div class="tft-top">
+                    <span class="tft-big-label" id="tft-hw-title">SETTINGS</span>
+                  </div>
+                  <div class="tft-settings-list">
+                    <button type="button" class="tft-set-row" id="hw-idle-btn">
+                      <span id="hw-idle-lbl">Idle screen off</span>
+                      <span class="tft-set-val" id="hw-idle-val">—</span>
+                    </button>
+                    <button type="button" class="tft-set-row" id="hw-rot-btn">
+                      <span id="hw-rot-lbl">Lock rotation</span>
+                      <span class="tft-set-val" id="hw-rot-val">—</span>
+                    </button>
+                    <button type="button" class="tft-set-row" id="hw-scene-btn">
+                      <span id="hw-scene-lbl">Scene mode</span>
+                      <span class="tft-set-val" id="hw-scene-val">—</span>
+                    </button>
+                  </div>
                 </div>
-                <div class="tft-settings-list">
-                  <button type="button" class="tft-set-row" id="hw-idle-btn">
-                    <span id="hw-idle-lbl">Idle screen off</span>
-                    <span class="tft-set-val" id="hw-idle-val">—</span>
-                  </button>
-                  <button type="button" class="tft-set-row" id="hw-rot-btn">
-                    <span id="hw-rot-lbl">Lock rotation</span>
-                    <span class="tft-set-val" id="hw-rot-val">—</span>
-                  </button>
-                  <button type="button" class="tft-set-row" id="hw-scene-btn">
-                    <span id="hw-scene-lbl">Scene mode</span>
-                    <span class="tft-set-val" id="hw-scene-val">—</span>
-                  </button>
-                </div>
-              </div>
 
-              <div class="tft-footer">
                 <div class="tft-dots">
                   <span class="tft-dot is-active" id="tft-dot-0"></span>
                   <span class="tft-dot" id="tft-dot-1"></span>
                   <span class="tft-dot" id="tft-dot-2"></span>
                 </div>
-                <button type="button" class="tft-next-btn" id="tft-next-btn">||</button>
+              </div>
+
+              <div class="controls-section">
+                <button type="button" class="tft-next-btn" id="tft-next-btn" aria-label="Switch screen">
+                  <span class="eq-bar"></span>
+                  <span class="eq-bar"></span>
+                </button>
               </div>
             </div>
           </div>
@@ -1242,37 +1818,72 @@ class CuktechChargerCardMinimal extends HTMLElement {
 
   _bindEvents() {
     const root = this.shadowRoot;
+    const section = root.getElementById("tft-section");
+
+    section?.addEventListener("pointerdown", (e) => {
+      this._swipeStartX = e.clientX;
+      this._swipeStartY = e.clientY;
+      this._suppressClick = false;
+    });
+
+    section?.addEventListener("pointerup", (e) => {
+      if (this._swipeStartX === null || this._swipeStartY === null) return;
+      const dx = e.clientX - this._swipeStartX;
+      const dy = e.clientY - this._swipeStartY;
+      this._swipeStartX = null;
+      this._swipeStartY = null;
+
+      if (Math.abs(dx) > 35 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        this._suppressClick = true;
+        if (dx < 0) {
+          this._setTftPage(this._tftPage + 1);
+        } else {
+          this._setTftPage(this._tftPage - 1);
+        }
+        setTimeout(() => {
+          this._suppressClick = false;
+        }, 50);
+      }
+    });
 
     root.getElementById("lang-btn")?.addEventListener("click", () => this._cycleLang());
     root.getElementById("enable-all-btn")?.addEventListener("click", () => this._enableAllPorts());
     root.getElementById("tft-next-btn")?.addEventListener("click", () => this._cycleTftPage());
 
     root.getElementById("tft-total-click")?.addEventListener("click", () => {
+      if (this._suppressClick) return;
       this._moreInfo(this._entityId("sensor", "total_power"));
     });
 
     root.getElementById("tft-big-click")?.addEventListener("click", () => {
+      if (this._suppressClick) return;
       this._moreInfo(this._entityId("sensor", "total_power"));
     });
 
-    root.getElementById("tft-scene-btn")?.addEventListener("click", () => {
+    root.getElementById("tft-scene-btn")?.addEventListener("click", (e) => {
+      if (this._suppressClick) return;
+      e.stopPropagation();
       this._openByCandidates("select", SCENE_SUFFIXES);
     });
 
     root.getElementById("hw-scene-btn")?.addEventListener("click", () => {
+      if (this._suppressClick) return;
       this._openByCandidates("select", SCENE_SUFFIXES);
     });
 
     root.getElementById("hw-idle-btn")?.addEventListener("click", () => {
+      if (this._suppressClick) return;
       this._toggleByCandidates("switch", IDLE_SCREEN_SUFFIXES);
     });
 
     root.getElementById("hw-rot-btn")?.addEventListener("click", () => {
+      if (this._suppressClick) return;
       this._toggleByCandidates("switch", LOCK_ROT_SUFFIXES);
     });
 
     root.querySelectorAll(".tft-cell").forEach((cell) => {
       cell.addEventListener("click", () => {
+        if (this._suppressClick) return;
         const port = cell.getAttribute("data-port");
         if (port) this._togglePort(port);
       });
@@ -1417,6 +2028,11 @@ class CuktechChargerCardMinimal extends HTMLElement {
       tftPage: this._tftPage,
       expanded: this._expandedPort,
       title: this._config.title || "",
+      showHeader: this._config.show_header !== false,
+      showActive: this._config.show_active !== false,
+      showLang: this._config.show_lang !== false,
+      showPorts: this._config.show_ports !== false,
+      showShell: this._config.show_shell !== false,
       prefix,
       total: totalSt?.state,
       energy: totalEnergySt?.state,
@@ -1427,6 +2043,8 @@ class CuktechChargerCardMinimal extends HTMLElement {
     });
     if (sig === this._lastSig) return;
     this._lastSig = sig;
+
+    this._applyVisibility();
 
     const titleEl = root.getElementById("brand-title");
     if (titleEl) titleEl.textContent = this._config.title || "CUKTECH 10 ULTRA";
@@ -1470,7 +2088,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
       bigSubEl.textContent = `${formattedTotalWh} ${this._t("sessionUnit")}`;
     }
 
-    const sceneRaw = sceneSt?.state || "";
+    const sceneRaw = String(sceneSt?.state || "").trim().toLowerCase();
     const sceneText =
       SCENE_LABELS[sceneRaw] ||
       (sceneRaw && sceneRaw !== "unavailable" && sceneRaw !== "unknown" ? sceneRaw.toUpperCase() : "AI MODE");
@@ -1558,7 +2176,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
       if (tftW) tftW.textContent = `${w >= 10 ? Math.round(w) : w.toFixed(1).replace(/\.0$/, "")}W`;
 
       const tftVa = root.getElementById(`tft-va-${p.key}`);
-      if (tftVa) tftVa.textContent = `${v.toFixed(1)}V · ${a.toFixed(1)}A`;
+      if (tftVa) tftVa.textContent = `${v.toFixed(1)}V·${a.toFixed(1)}A`;
 
       const card = root.getElementById(`port-card-${p.key}`);
       if (card) {
@@ -1652,6 +2270,10 @@ class CuktechChargerCardMinimal extends HTMLElement {
   }
 }
 
+if (!customElements.get(EDITOR_TAG)) {
+  customElements.define(EDITOR_TAG, CuktechChargerCardMinimalEditor);
+}
+
 if (!customElements.get(CARD_TAG)) {
   customElements.define(CARD_TAG, CuktechChargerCardMinimal);
 }
@@ -1665,5 +2287,3 @@ if (!window.customCards.some((c) => c.type === CARD_TAG)) {
     preview: true,
   });
 }
-
-console.info(`%c CUKTECH-CHARGER-CARD-MINIMAL %c v${CARD_VERSION} `, "background:#27272a;color:#f5f5f7;font-weight:700", "background:#09090b;color:#8e8e93");
