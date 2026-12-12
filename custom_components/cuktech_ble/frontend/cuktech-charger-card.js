@@ -1,13 +1,13 @@
 const CARD_TAG = "cuktech-charger-card";
 const EDITOR_TAG = "cuktech-charger-card-editor";
-const CARD_VERSION = "1.2.0b5";
+const CARD_VERSION = "1.2.0";
 const LANG_ORDER = ["en", "ru", "uk"];
 const LANG_STORAGE_KEY = "cuktech_card_lang";
 
 const I18N = {
   en: {
     code: "EN",
-    bleLive: "BLE LIVE",
+    bleLive: "ONLINE",
     offline: "OFFLINE",
     activeSuffix: "ACTIVE",
     activeState: "ACTIVE",
@@ -24,6 +24,9 @@ const I18N = {
     offBtn: "Off",
     once: "Once",
     always: "Always",
+    unitW: "W",
+    unitWh: "Wh",
+    unitKwh: "kWh",
     minUnit: "m",
     lastPrefix: "Last",
     totalOutput: "TOTAL OUTPUT",
@@ -35,13 +38,29 @@ const I18N = {
     ledTooltip: "Switch charger screen (Ports / Total / Settings)",
     cfgShowHeader: "Show header",
     cfgShowActive: "Show active status",
+    cfgShowKwh: "Show total energy (Wh / kWh)",
     cfgShowLang: "Show language button",
     cfgShowCharger: "Show charger body",
+    cfgShowShell: "Show charger shell",
+    cfgShowPortBay: "Show port bay",
     cfgShowPorts: "Show ports grid",
+    cfgOrientation: "Orientation",
+    cfgOrientVertical: "Vertical",
+    cfgOrientHorizontal: "Horizontal",
+    cfgPortsLayout: "Ports layout",
+    cfgLayoutGrid: "Grid (2×2)",
+    cfgLayoutList: "List (1×4)",
+    cfgPrefix: "Prefix",
+    cfgTitle: "Title",
+    cfgTheme: "Theme",
+    cfgLanguage: "Language",
+    cfgAuto: "Auto",
+    cfgThemeDark: "Dark",
+    cfgThemeLight: "Light",
   },
   ru: {
     code: "RU",
-    bleLive: "BLE ОНЛАЙН",
+    bleLive: "ОНЛАЙН",
     offline: "ОФФЛАЙН",
     activeSuffix: "АКТИВ",
     activeState: "ЗАРЯД",
@@ -58,6 +77,9 @@ const I18N = {
     offBtn: "Выкл",
     once: "1 раз",
     always: "Всегда",
+    unitW: "Вт",
+    unitWh: "Вт·ч",
+    unitKwh: "кВт·ч",
     minUnit: "м",
     lastPrefix: "Посл.",
     totalOutput: "ОБЩАЯ МОЩНОСТЬ",
@@ -69,13 +91,29 @@ const I18N = {
     ledTooltip: "Переключить экран зарядки (Порты / Мощность / Настройки)",
     cfgShowHeader: "Отображать шапку",
     cfgShowActive: "Отображать статус Актив",
+    cfgShowKwh: "Отображать общую энергию",
     cfgShowLang: "Отображать язык",
     cfgShowCharger: "Отображать корпус",
+    cfgShowShell: "Отображать оболочку блока",
+    cfgShowPortBay: "Отображать разъёмы портов",
     cfgShowPorts: "Отображать карточки портов",
+    cfgOrientation: "Ориентация блока",
+    cfgOrientVertical: "Вертикальная",
+    cfgOrientHorizontal: "Горизонтальная",
+    cfgPortsLayout: "Раскладка портов",
+    cfgLayoutGrid: "Сетка (2×2)",
+    cfgLayoutList: "Список (1×4)",
+    cfgPrefix: "Префикс сущностей",
+    cfgTitle: "Заголовок",
+    cfgTheme: "Тема",
+    cfgLanguage: "Язык",
+    cfgAuto: "Авто",
+    cfgThemeDark: "Тёмная",
+    cfgThemeLight: "Светлая",
   },
   uk: {
     code: "UK",
-    bleLive: "BLE ОНЛАЙН",
+    bleLive: "ОНЛАЙН",
     offline: "ОФФЛАЙН",
     activeSuffix: "АКТИВ",
     activeState: "ЗАРЯД",
@@ -92,6 +130,9 @@ const I18N = {
     offBtn: "Вимк",
     once: "1 раз",
     always: "Завжди",
+    unitW: "Вт",
+    unitWh: "Вт·год",
+    unitKwh: "кВт·год",
     minUnit: "хв",
     lastPrefix: "Ост.",
     totalOutput: "ЗАГАЛЬНА ПОТУЖНІСТЬ",
@@ -103,9 +144,25 @@ const I18N = {
     ledTooltip: "Перемкнути екран зарядки (Порти / Потужність / Налаштування)",
     cfgShowHeader: "Відображати шапку",
     cfgShowActive: "Відображати статус Актив",
+    cfgShowKwh: "Відображати загальну енергію",
     cfgShowLang: "Відображати мову",
     cfgShowCharger: "Відображати корпус",
+    cfgShowShell: "Відображати оболонку блоку",
+    cfgShowPortBay: "Відображати роз'єми портів",
     cfgShowPorts: "Відображати картки портів",
+    cfgOrientation: "Орієнтація блоку",
+    cfgOrientVertical: "Вертикальна",
+    cfgOrientHorizontal: "Горизонтальна",
+    cfgPortsLayout: "Розкладка портів",
+    cfgLayoutGrid: "Сітка (2×2)",
+    cfgLayoutList: "Список (1×4)",
+    cfgPrefix: "Префікс сутностей",
+    cfgTitle: "Заголовок",
+    cfgTheme: "Тема",
+    cfgLanguage: "Мова",
+    cfgAuto: "Авто",
+    cfgThemeDark: "Темна",
+    cfgThemeLight: "Світла",
   },
 };
 
@@ -1336,6 +1393,137 @@ const CARD_CSS = `
     border-color: var(--ct-cyan);
   }
 
+  /* Horizontal Charger Mode */
+  .charger-stage.is-horizontal {
+    padding: 4px 0 12px;
+  }
+
+  .charger-stage.is-horizontal .charger-ambient {
+    width: 300px;
+    height: 160px;
+    top: 6px;
+  }
+
+  .charger-stage.is-horizontal .charger-shell {
+    max-width: 100%;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .charger-stage.is-horizontal .charger-bezel {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 10px;
+    padding: 9px 10px;
+  }
+
+  .charger-stage.is-horizontal .tft-screen {
+    flex: 1;
+    min-width: 0;
+    min-height: 152px;
+  }
+
+  .charger-stage.is-horizontal .led-pill-wrap {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .charger-stage.is-horizontal .led-pill {
+    width: 44px;
+    height: 22px;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .charger-stage.is-horizontal .led-bar {
+    width: 22px;
+    height: 3px;
+  }
+
+  .charger-stage.is-horizontal .port-bay {
+    flex-direction: column;
+    justify-content: space-around;
+    margin-top: 0;
+    padding: 6px 7px;
+    flex-shrink: 0;
+    gap: 5px;
+  }
+
+  @media (max-width: 420px) {
+    .charger-stage.is-horizontal .charger-bezel {
+      gap: 6px;
+      padding: 8px;
+    }
+    .charger-stage.is-horizontal .led-pill {
+      width: 34px;
+      height: 20px;
+    }
+    .charger-stage.is-horizontal .led-bar {
+      width: 18px;
+    }
+  }
+
+  /* Frameless Charger Mode (show_shell: false) */
+  .charger-stage.is-frameless {
+    padding: 2px 0 12px;
+  }
+
+  .charger-stage.is-frameless .charger-ambient,
+  .charger-stage.is-frameless .led-pill-wrap,
+  .charger-stage.is-frameless .charger-shell::before,
+  .charger-stage.is-frameless .charger-bezel::after {
+    display: none;
+  }
+
+  .charger-stage.is-frameless .charger-shell,
+  .charger-stage.is-frameless .charger-bezel,
+  :host([data-theme="light"]) .charger-stage.is-frameless .charger-shell {
+    max-width: 100%;
+    width: 100%;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    border-radius: 0;
+  }
+
+  .charger-stage.is-frameless .tft-screen {
+    width: 100%;
+    min-height: 156px;
+  }
+
+  .charger-stage.is-frameless.is-horizontal .port-bay {
+    margin-top: 0;
+  }
+
+  .charger-stage.is-frameless:not(.is-horizontal) .port-bay {
+    margin-top: 8px;
+  }
+
+  /* List Ports Layout */
+  .ports-grid.is-list {
+    grid-template-columns: 1fr;
+    gap: 7px;
+  }
+
+  .ports-grid.is-list .port-card {
+    padding: 9px 12px 10px;
+    gap: 5px;
+  }
+
+  .ports-grid.is-list .pc-power {
+    font-size: 19px;
+  }
+
   @media (max-width: 480px) {
     ha-card {
       padding: 12px;
@@ -1642,9 +1830,14 @@ class CuktechChargerCardEditor extends HTMLElement {
     this._config = {
       show_header: true,
       show_active: true,
+      show_kwh: true,
       show_lang: true,
       show_charger: true,
+      show_shell: true,
+      show_port_bay: true,
       show_ports: true,
+      orientation: "vertical",
+      ports_layout: "grid",
       theme: "auto",
       ...(config || {}),
     };
@@ -1676,12 +1869,24 @@ class CuktechChargerCardEditor extends HTMLElement {
             <span id="ed-lbl-active">${this._t("cfgShowActive")}</span>
           </label>
           <label class="check-row">
+            <input type="checkbox" id="ed-show-kwh" />
+            <span id="ed-lbl-kwh">${this._t("cfgShowKwh")}</span>
+          </label>
+          <label class="check-row">
             <input type="checkbox" id="ed-show-lang" />
             <span id="ed-lbl-lang">${this._t("cfgShowLang")}</span>
           </label>
           <label class="check-row">
             <input type="checkbox" id="ed-show-charger" />
             <span id="ed-lbl-charger">${this._t("cfgShowCharger")}</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="ed-show-shell" />
+            <span id="ed-lbl-shell">${this._t("cfgShowShell")}</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="ed-show-port-bay" />
+            <span id="ed-lbl-port-bay">${this._t("cfgShowPortBay")}</span>
           </label>
           <label class="check-row">
             <input type="checkbox" id="ed-show-ports" />
@@ -1691,25 +1896,39 @@ class CuktechChargerCardEditor extends HTMLElement {
 
         <div class="fields-grid">
           <label class="field">
-            <span>Prefix</span>
-            <input type="text" id="ed-prefix" placeholder="auto" />
-          </label>
-          <label class="field">
-            <span>Title</span>
-            <input type="text" id="ed-title" placeholder="10 ULTRA · 120W GaN" />
-          </label>
-          <label class="field">
-            <span>Theme</span>
-            <select id="ed-theme">
-              <option value="auto">auto</option>
-              <option value="dark">dark</option>
-              <option value="light">light</option>
+            <span id="ed-lbl-orientation">${this._t("cfgOrientation")}</span>
+            <select id="ed-orientation">
+              <option value="vertical">${this._t("cfgOrientVertical")}</option>
+              <option value="horizontal">${this._t("cfgOrientHorizontal")}</option>
             </select>
           </label>
           <label class="field">
-            <span>Language</span>
+            <span id="ed-lbl-ports-layout">${this._t("cfgPortsLayout")}</span>
+            <select id="ed-ports-layout">
+              <option value="grid">${this._t("cfgLayoutGrid")}</option>
+              <option value="list">${this._t("cfgLayoutList")}</option>
+            </select>
+          </label>
+          <label class="field">
+            <span id="ed-lbl-prefix">${this._t("cfgPrefix")}</span>
+            <input type="text" id="ed-prefix" placeholder="auto" />
+          </label>
+          <label class="field">
+            <span id="ed-lbl-title">${this._t("cfgTitle")}</span>
+            <input type="text" id="ed-title" placeholder="10 ULTRA · 120W GaN" />
+          </label>
+          <label class="field">
+            <span id="ed-lbl-theme">${this._t("cfgTheme")}</span>
+            <select id="ed-theme">
+              <option value="auto">${this._t("cfgAuto")}</option>
+              <option value="dark">${this._t("cfgThemeDark")}</option>
+              <option value="light">${this._t("cfgThemeLight")}</option>
+            </select>
+          </label>
+          <label class="field">
+            <span id="ed-lbl-language">${this._t("cfgLanguage")}</span>
             <select id="ed-language">
-              <option value="">auto</option>
+              <option value="">${this._t("cfgAuto")}</option>
               <option value="ru">ru</option>
               <option value="en">en</option>
               <option value="uk">uk</option>
@@ -1745,6 +1964,12 @@ class CuktechChargerCardEditor extends HTMLElement {
       });
     });
 
+    this.shadowRoot.getElementById("ed-show-kwh")?.addEventListener("change", (e) => {
+      emitUpdate((cfg) => {
+        cfg.show_kwh = Boolean(e.target.checked);
+      });
+    });
+
     this.shadowRoot.getElementById("ed-show-lang")?.addEventListener("change", (e) => {
       emitUpdate((cfg) => {
         cfg.show_lang = Boolean(e.target.checked);
@@ -1757,9 +1982,33 @@ class CuktechChargerCardEditor extends HTMLElement {
       });
     });
 
+    this.shadowRoot.getElementById("ed-show-shell")?.addEventListener("change", (e) => {
+      emitUpdate((cfg) => {
+        cfg.show_shell = Boolean(e.target.checked);
+      });
+    });
+
+    this.shadowRoot.getElementById("ed-show-port-bay")?.addEventListener("change", (e) => {
+      emitUpdate((cfg) => {
+        cfg.show_port_bay = Boolean(e.target.checked);
+      });
+    });
+
     this.shadowRoot.getElementById("ed-show-ports")?.addEventListener("change", (e) => {
       emitUpdate((cfg) => {
         cfg.show_ports = Boolean(e.target.checked);
+      });
+    });
+
+    this.shadowRoot.getElementById("ed-orientation")?.addEventListener("change", (e) => {
+      emitUpdate((cfg) => {
+        cfg.orientation = e.target.value;
+      });
+    });
+
+    this.shadowRoot.getElementById("ed-ports-layout")?.addEventListener("change", (e) => {
+      emitUpdate((cfg) => {
+        cfg.ports_layout = e.target.value;
       });
     });
 
@@ -1799,25 +2048,55 @@ class CuktechChargerCardEditor extends HTMLElement {
     const root = this.shadowRoot;
     const hEl = root.getElementById("ed-show-header");
     const aEl = root.getElementById("ed-show-active");
+    const kEl = root.getElementById("ed-show-kwh");
     const lEl = root.getElementById("ed-show-lang");
     const cEl = root.getElementById("ed-show-charger");
+    const sEl = root.getElementById("ed-show-shell");
+    const pbEl = root.getElementById("ed-show-port-bay");
     const pEl = root.getElementById("ed-show-ports");
     if (hEl) hEl.checked = this._config.show_header !== false;
     if (aEl) aEl.checked = this._config.show_active !== false;
+    if (kEl) kEl.checked = this._config.show_kwh !== false;
     if (lEl) lEl.checked = this._config.show_lang !== false;
     if (cEl) cEl.checked = this._config.show_charger !== false;
+    if (sEl) sEl.checked = this._config.show_shell !== false;
+    if (pbEl) pbEl.checked = this._config.show_port_bay !== false;
     if (pEl) pEl.checked = this._config.show_ports !== false;
 
-    const lblH = root.getElementById("ed-lbl-header");
-    const lblA = root.getElementById("ed-lbl-active");
-    const lblL = root.getElementById("ed-lbl-lang");
-    const lblC = root.getElementById("ed-lbl-charger");
-    const lblP = root.getElementById("ed-lbl-ports");
-    if (lblH) lblH.textContent = this._t("cfgShowHeader");
-    if (lblA) lblA.textContent = this._t("cfgShowActive");
-    if (lblL) lblL.textContent = this._t("cfgShowLang");
-    if (lblC) lblC.textContent = this._t("cfgShowCharger");
-    if (lblP) lblP.textContent = this._t("cfgShowPorts");
+    const textMap = {
+      "ed-lbl-header": "cfgShowHeader",
+      "ed-lbl-active": "cfgShowActive",
+      "ed-lbl-kwh": "cfgShowKwh",
+      "ed-lbl-lang": "cfgShowLang",
+      "ed-lbl-charger": "cfgShowCharger",
+      "ed-lbl-shell": "cfgShowShell",
+      "ed-lbl-port-bay": "cfgShowPortBay",
+      "ed-lbl-ports": "cfgShowPorts",
+      "ed-lbl-orientation": "cfgOrientation",
+      "ed-lbl-ports-layout": "cfgPortsLayout",
+      "ed-lbl-prefix": "cfgPrefix",
+      "ed-lbl-title": "cfgTitle",
+      "ed-lbl-theme": "cfgTheme",
+      "ed-lbl-language": "cfgLanguage",
+    };
+    for (const [id, key] of Object.entries(textMap)) {
+      const el = root.getElementById(id);
+      if (el) el.textContent = this._t(key);
+    }
+
+    const orientEl = root.getElementById("ed-orientation");
+    if (orientEl) {
+      if (orientEl.options[0]) orientEl.options[0].textContent = this._t("cfgOrientVertical");
+      if (orientEl.options[1]) orientEl.options[1].textContent = this._t("cfgOrientHorizontal");
+      orientEl.value = this._config.orientation === "horizontal" ? "horizontal" : "vertical";
+    }
+
+    const layoutEl = root.getElementById("ed-ports-layout");
+    if (layoutEl) {
+      if (layoutEl.options[0]) layoutEl.options[0].textContent = this._t("cfgLayoutGrid");
+      if (layoutEl.options[1]) layoutEl.options[1].textContent = this._t("cfgLayoutList");
+      layoutEl.value = this._config.ports_layout === "list" ? "list" : "grid";
+    }
 
     const preEl = root.getElementById("ed-prefix");
     const titEl = root.getElementById("ed-title");
@@ -1825,8 +2104,16 @@ class CuktechChargerCardEditor extends HTMLElement {
     const lngEl = root.getElementById("ed-language");
     if (preEl && root.activeElement !== preEl) preEl.value = this._config.prefix || this._config.device_prefix || "";
     if (titEl && root.activeElement !== titEl) titEl.value = this._config.title || "";
-    if (thmEl) thmEl.value = this._config.theme || "auto";
-    if (lngEl) lngEl.value = this._config.language || "";
+    if (thmEl) {
+      if (thmEl.options[0]) thmEl.options[0].textContent = this._t("cfgAuto");
+      if (thmEl.options[1]) thmEl.options[1].textContent = this._t("cfgThemeDark");
+      if (thmEl.options[2]) thmEl.options[2].textContent = this._t("cfgThemeLight");
+      thmEl.value = this._config.theme || "auto";
+    }
+    if (lngEl) {
+      if (lngEl.options[0]) lngEl.options[0].textContent = this._t("cfgAuto");
+      lngEl.value = this._config.language || "";
+    }
   }
 }
 
@@ -1897,9 +2184,14 @@ class CuktechChargerCard extends HTMLElement {
       title: "CUKTECH 10 ULTRA",
       show_header: true,
       show_active: true,
+      show_kwh: true,
       show_lang: true,
       show_charger: true,
+      show_shell: true,
+      show_port_bay: true,
       show_ports: true,
+      orientation: "vertical",
+      ports_layout: "grid",
     };
   }
 
@@ -1907,9 +2199,14 @@ class CuktechChargerCard extends HTMLElement {
     this._config = {
       show_header: true,
       show_active: true,
+      show_kwh: true,
       show_lang: true,
       show_charger: true,
+      show_shell: true,
+      show_port_bay: true,
       show_ports: true,
+      orientation: "vertical",
+      ports_layout: "grid",
       ...(config || {}),
     };
     if (this._config.language && I18N[this._config.language]) {
@@ -1928,8 +2225,12 @@ class CuktechChargerCard extends HTMLElement {
   getCardSize() {
     let size = 1;
     if (this._config.show_header !== false) size += 1;
-    if (this._config.show_charger !== false) size += 3;
-    if (this._config.show_ports !== false) size += 2;
+    if (this._config.show_charger !== false) {
+      size += this._config.orientation === "horizontal" || this._config.show_shell === false ? 2 : 3;
+    }
+    if (this._config.show_ports !== false) {
+      size += this._config.ports_layout === "list" ? 3 : 2;
+    }
     return size;
   }
 
@@ -2038,7 +2339,7 @@ class CuktechChargerCard extends HTMLElement {
       const baseProto = hasProtocol
         ? (PROTOCOL_LABELS[rawProto] || rawProto.toUpperCase())
         : (isActive ? "ACTIVE" : "IDLE");
-      const capSuffix = pdoCap !== null && pdoCap > 0 ? ` · ${Math.round(pdoCap)}W` : "";
+      const capSuffix = pdoCap !== null && pdoCap > 0 ? ` · ${Math.round(pdoCap)}${t.unitW}` : "";
       const protocol = !isSwOn
         ? t.offState
         : (isActive ? `${baseProto}${capSuffix}` : "IDLE");
@@ -2129,6 +2430,54 @@ class CuktechChargerCard extends HTMLElement {
     );
   }
 
+  _navigate(path) {
+    if (!path) return;
+    window.history.pushState(null, "", path);
+    window.dispatchEvent(new Event("location-changed"));
+  }
+
+  _findDeviceId(entityIds) {
+    if (!this._hass?.entities) return null;
+    for (const eid of entityIds) {
+      if (!eid) continue;
+      const entry = this._hass.entities[eid];
+      if (entry?.device_id) return entry.device_id;
+    }
+    return null;
+  }
+
+  _openDevicePage(portKey) {
+    const snap = this._lastSnapPort(portKey);
+    if (!snap) return;
+    const deviceId = this._findDeviceId([
+      snap.powerEntity,
+      snap.voltageEntity,
+      snap.sessionEntity,
+      snap.timerEntity,
+      snap.switchEntity,
+      this._snap?.totalPowerEntity,
+    ]);
+    if (deviceId) {
+      this._navigate(`/config/devices/device/${deviceId}`);
+    } else {
+      this._openMoreInfo(snap.powerEntity);
+    }
+  }
+
+  _formatTotalEnergy(kwh, t) {
+    if (kwh < 1) {
+      return `${(kwh * 1000).toFixed(1)} ${t.unitWh}`;
+    }
+    return `${kwh.toFixed(2)} ${t.unitKwh}`;
+  }
+
+  _formatSessionEnergy(wh, t) {
+    if (wh >= 1000) {
+      return `${(wh / 1000).toFixed(2)} ${t.unitKwh}`;
+    }
+    return `${wh.toFixed(2)} ${t.unitWh}`;
+  }
+
   _setNumber(entityId, value) {
     if (!this._hass || !entityId) return;
     const num = Number(value);
@@ -2170,7 +2519,7 @@ class CuktechChargerCard extends HTMLElement {
         </div>
         <div class="header-pills">
           <button type="button" class="chip enable-all-btn" data-el="enable-all-btn">ALL ON</button>
-          <span class="chip bt-on" data-el="status-chip"><span class="dot"></span><span data-el="status-txt">BLE LIVE</span></span>
+          <span class="chip bt-on" data-el="status-chip"><span class="dot"></span><span data-el="status-txt">ONLINE</span></span>
           <span class="chip" data-el="active-chip">0/4 ACTIVE</span>
           <button type="button" class="chip chip-click" data-el="kwh-chip" title="Total energy history">0.000 kWh</button>
           <button type="button" class="chip lang-btn" data-el="lang-btn">EN</button>
@@ -2553,8 +2902,7 @@ class CuktechChargerCard extends HTMLElement {
     });
 
     this._els.drwMore.addEventListener("click", () => {
-      const snap = this._lastSnapPort(this._selectedPort);
-      if (snap) this._openMoreInfo(snap.powerEntity);
+      if (this._selectedPort) this._openDevicePage(this._selectedPort);
     });
 
     this._els.inAutoOff.addEventListener("change", (e) => {
@@ -2637,9 +2985,14 @@ class CuktechChargerCard extends HTMLElement {
     const cfg = this._config || {};
     this._els.header?.classList.toggle("is-hidden", cfg.show_header === false);
     this._els.activeChip?.classList.toggle("is-hidden", cfg.show_active === false);
+    this._els.kwhChip?.classList.toggle("is-hidden", cfg.show_kwh === false);
     this._els.langBtn?.classList.toggle("is-hidden", cfg.show_lang === false);
     this._els.stage?.classList.toggle("is-hidden", cfg.show_charger === false);
+    this._els.stage?.classList.toggle("is-horizontal", cfg.orientation === "horizontal");
+    this._els.stage?.classList.toggle("is-frameless", cfg.show_shell === false);
+    this._els.portBay?.classList.toggle("is-hidden", cfg.show_port_bay === false);
     this._els.portsGrid?.classList.toggle("is-hidden", cfg.show_ports === false);
+    this._els.portsGrid?.classList.toggle("is-list", cfg.ports_layout === "list");
     if (cfg.show_ports === false) {
       this._selectedPort = null;
       this._els.drawer?.classList.remove("is-open");
@@ -2708,12 +3061,13 @@ class CuktechChargerCard extends HTMLElement {
     this._els.stage.classList.toggle("is-charging", snap.online && snap.activeCount > 0);
     this._els.stage.classList.toggle("is-high-load", snap.online && snap.totalW >= 60);
 
+    const totalEnergyText = this._formatTotalEnergy(snap.totalKwh, t);
     this._els.enableAllBtn.textContent = t.allOnBtn;
     this._els.enableAllBtn.classList.toggle("is-visible", snap.online && snap.anyOff);
     this._els.statusChip.className = `chip ${snap.online ? "bt-on" : "bt-off"}`;
     this._els.statusTxt.textContent = snap.online ? t.bleLive : t.offline;
     this._els.activeChip.textContent = `${snap.activeCount}/4 ${t.activeSuffix}`;
-    this._els.kwhChip.textContent = `${snap.totalKwh.toFixed(3)} kWh`;
+    this._els.kwhChip.textContent = totalEnergyText;
     this._els.langBtn.textContent = t.code;
     this._els.langBtn.title = t.langTooltip;
     this._els.ledPill.title = t.ledTooltip;
@@ -2726,7 +3080,7 @@ class CuktechChargerCard extends HTMLElement {
     this._els.sceneTag.textContent = snap.sceneLabel;
     this._els.p1Total.textContent = snap.totalW.toFixed(1);
     this._els.p1Label.textContent = t.totalOutput;
-    this._els.p1Foot.textContent = `${snap.activeCount}/4 ${t.activeSuffix} · ${snap.totalKwh.toFixed(3)} kWh`;
+    this._els.p1Foot.textContent = `${snap.activeCount}/4 ${t.activeSuffix} · ${totalEnergyText}`;
 
     this._els.p2Head.textContent = t.hwSettings;
     this._els.lblHwIdle.textContent = t.screenIdle;
@@ -2787,32 +3141,33 @@ class CuktechChargerCard extends HTMLElement {
         refs.pill.className = "state-pill is-active";
         refs.pillTxt.textContent = t.activeState;
         refs.power.textContent = p.power.toFixed(1);
-        refs.powerUnit.textContent = "W";
+        refs.powerUnit.textContent = t.unitW;
       } else {
         refs.pill.className = "state-pill is-on";
         refs.pillTxt.textContent = t.onState;
         refs.power.textContent = p.power.toFixed(1);
-        refs.powerUnit.textContent = "W";
+        refs.powerUnit.textContent = t.unitW;
       }
 
       refs.proto.textContent = p.protocol;
       refs.va.textContent = isOff
         ? t.disabled
         : `${p.voltage.toFixed(1)} V · ${p.current.toFixed(1)} A`;
+      const sessText = this._formatSessionEnergy(p.sessionWh, t);
       if (p.isActive) {
-        refs.sess.textContent = `${p.sessionWh.toFixed(2)} Wh`;
+        refs.sess.textContent = sessText;
         refs.sess.classList.remove("is-last");
       } else if (p.sessionWh > 0) {
-        refs.sess.textContent = `${t.lastPrefix}: ${p.sessionWh.toFixed(2)} Wh`;
+        refs.sess.textContent = `${t.lastPrefix}: ${sessText}`;
         refs.sess.classList.add("is-last");
       } else {
-        refs.sess.textContent = "0.00 Wh";
+        refs.sess.textContent = `0.00 ${t.unitWh}`;
         refs.sess.classList.remove("is-last");
       }
 
       const badges = [];
-      if (p.autoOffW > 0) badges.push(`<span class="mini-tag">&lt;${p.autoOffW}W</span>`);
-      if (p.limitWh > 0) badges.push(`<span class="mini-tag">${p.limitWh}Wh</span>`);
+      if (p.autoOffW > 0) badges.push(`<span class="mini-tag">&lt;${p.autoOffW}${t.unitW}</span>`);
+      if (p.limitWh > 0) badges.push(`<span class="mini-tag">${p.limitWh}${t.unitWh}</span>`);
       if (p.timerMin > 0) badges.push(`<span class="mini-tag">${p.timerMin}${t.minUnit}</span>`);
       refs.badges.innerHTML = badges.join("");
     }
@@ -2855,8 +3210,8 @@ class CuktechChargerCard extends HTMLElement {
         const btn = this._els.aoSlots[idx];
         if (!btn) return;
         btn.dataset.quickAutooff = String(p.val);
-        btn.textContent = `${p.val}W`;
-        btn.title = isDynamic ? `${p.pct}% (${this._drawerBaseW.toFixed(1)}W)` : `${p.val}W`;
+        btn.textContent = `${p.val}${t.unitW}`;
+        btn.title = isDynamic ? `${p.pct}% (${this._drawerBaseW.toFixed(1)}${t.unitW})` : `${p.val}${t.unitW}`;
         btn.classList.toggle("is-active", selected.autoOffW === p.val);
       });
 
