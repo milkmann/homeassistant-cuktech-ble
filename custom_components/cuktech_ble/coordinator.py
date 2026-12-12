@@ -100,6 +100,7 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         connection_timeout: float,
         bluez_start_notify: bool,
         energy_store: Any | None = None,
+        restore_ports_on_reconnect: bool = False,
     ) -> None:
         super().__init__(
             hass,
@@ -130,6 +131,9 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         self._pending_notification_values: dict[tuple[int, int], PropertyValue] = {}
         self._baseline_session: MiSession | None = None
         self._notification_publish_pending = False
+        self._restore_ports_on_reconnect = restore_ports_on_reconnect
+        self._desired_port_ctl: int | None = None
+        self._needs_port_restore = False
 
         self._energy = EnergyManager()
         self._energy_store = energy_store
@@ -155,14 +159,24 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
             _LOGGER.debug("failed to load energy store for %s", self.address, exc_info=True)
             return
         self._get_energy_manager().load_state(stored)
+        if isinstance(stored, dict):
+            saved_ctl = stored.get("desired_port_ctl")
+            if isinstance(saved_ctl, int) and not isinstance(saved_ctl, bool):
+                self._desired_port_ctl = saved_ctl & 0x0F
+                if getattr(self, "_restore_ports_on_reconnect", False):
+                    self._needs_port_restore = True
 
     async def async_save_energy_state(self) -> None:
         store = getattr(self, "_energy_store", None)
         if store is None:
             return
         self._last_energy_save_ts = time.monotonic()
+        payload = self._get_energy_manager().dump_state()
+        desired_port_ctl = getattr(self, "_desired_port_ctl", None)
+        if desired_port_ctl is not None:
+            payload["desired_port_ctl"] = desired_port_ctl & 0x0F
         try:
-            await store.async_save(self._get_energy_manager().dump_state())
+            await store.async_save(payload)
         except Exception:  # noqa: BLE001
             _LOGGER.debug("failed to save energy store for %s", self.address, exc_info=True)
 
@@ -507,6 +521,11 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         energy = getattr(self, "_energy", None)
         if energy is not None:
             energy.on_disconnect()
+        if (
+            getattr(self, "_restore_ports_on_reconnect", False)
+            and getattr(self, "_desired_port_ctl", None) is not None
+        ):
+            self._needs_port_restore = True
         await self._cleanup_resources(
             (
                 ("session", session, "unsubscribe"),
@@ -780,12 +799,18 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
             if self._client is not None:
                 self._arm_idle_release(self._client)
             self._schedule_reconcile(DEFAULT_READ_TUPLES)
+            self._desired_port_ctl = 0x0F
+            self._needs_port_restore = False
+            await self.async_save_energy_state()
 
     async def async_set_port_power(self, port: str, enabled: bool) -> None:
         bit = PORT_BIT_INDEX[port]
         current = self.data.port_ctl if self.data and self.data.port_ctl is not None else 0x0F
         new_val = (current | (1 << bit)) if enabled else (current & ~(1 << bit))
         await self.async_set_property(2, 0x0010, new_val)
+        self._desired_port_ctl = new_val & 0x0F
+        self._needs_port_restore = False
+        await self.async_save_energy_state()
 
     async def async_set_protocol_gate(self, gate: str, enabled: bool) -> None:
         """Toggle one global protocol gate bit in PIID 7 (protocol_ctl)."""
@@ -849,6 +874,50 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
                 self._pending_notification_values.clear()
                 self._property_values = values
                 self._baseline_session = session
+
+                port_ctl_item = values.get((2, 0x10))
+                if port_ctl_item is not None:
+                    actual_mask = int(port_ctl_item.value) & 0x0F
+                    desired_mask = getattr(self, "_desired_port_ctl", None)
+                    if desired_mask is None:
+                        self._desired_port_ctl = actual_mask
+                        self._needs_port_restore = False
+                        if getattr(self, "_energy_store", None) is not None:
+                            self.hass.async_create_background_task(
+                                self.async_save_energy_state(),
+                                name=f"ad1204u_port_state_save_{self.address}",
+                            )
+                    elif getattr(self, "_restore_ports_on_reconnect", False) and getattr(
+                        self, "_needs_port_restore", False
+                    ):
+                        self._needs_port_restore = False
+                        if actual_mask != desired_mask:
+                            _LOGGER.info(
+                                "AD1204U %s restoring port states after reconnect: 0x%02x -> 0x%02x",
+                                self.address,
+                                actual_mask,
+                                desired_mask,
+                            )
+                            try:
+                                await set_property(
+                                    session,
+                                    2,
+                                    0x0010,
+                                    desired_mask,
+                                    timeout=WRITE_RESPONSE_GRACE,
+                                )
+                            except MiSessionTimeout:
+                                _LOGGER.debug(
+                                    "%s port restore write acknowledged without app "
+                                    "response; reconciling asynchronously",
+                                    self.address,
+                                )
+                            optimistic = self._optimistic_property_value(
+                                2, 0x0010, desired_mask, u16=False, u32=False
+                            )
+                            values[(2, 0x10)] = optimistic
+                            self._property_values[(2, 0x10)] = optimistic
+                            self._schedule_reconcile(((2, 0x10),))
             except UpdateFailed:
                 await self._disconnect()
                 raise

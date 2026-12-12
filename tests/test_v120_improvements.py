@@ -370,3 +370,192 @@ def test_coordinator_protocol_gate_and_factory_reset(
         await coord.async_shutdown()
 
     asyncio.run(run())
+
+
+def test_coordinator_restore_ports_on_reconnect_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coord_mod = _install_ha_stubs(monkeypatch)
+    AD1204UCoordinator = coord_mod.AD1204UCoordinator
+
+    async def run() -> None:
+        created_tasks: list[asyncio.Task[object]] = []
+
+        def _create_bg(coro: object, *, name: str | None = None) -> asyncio.Task[object]:
+            task = asyncio.create_task(coro, name=name)  # type: ignore[arg-type]
+            created_tasks.append(task)
+            return task
+
+        hass = SimpleNamespace(
+            loop=asyncio.get_running_loop(),
+            async_create_background_task=_create_bg,
+        )
+
+        saved_payloads: list[dict[str, object]] = []
+
+        class _FakeStore:
+            def __init__(self, initial: dict[str, object] | None = None) -> None:
+                self._data = initial
+
+            async def async_load(self) -> dict[str, object] | None:
+                return self._data
+
+            async def async_save(self, payload: dict[str, object]) -> None:
+                saved_payloads.append(payload)
+                self._data = payload
+
+        store = _FakeStore()
+        coord = AD1204UCoordinator(
+            hass,
+            config_entry=SimpleNamespace(entry_id="e1"),
+            address="AA:BB:CC:DD:EE:FF",
+            token=b"\x01" * 12,
+            name="AD1204U",
+            update_interval=30.0,
+            idle_release=0.0,
+            connection_timeout=5.0,
+            bluez_start_notify=False,
+            energy_store=store,
+            restore_ports_on_reconnect=True,
+        )
+        fake_client = _FakeClient()
+        fake_session = SimpleNamespace(requires_reauthentication=False)
+        coord._client = fake_client
+        coord._session = fake_session
+        coord._property_values[(2, 0x10)] = coord_mod.PropertyValue(
+            2, 0x10, 0, 0x01, 0x10, 0x0F
+        )
+        coord.data = coord_mod._build_snapshot(coord._property_values)
+
+        monkeypatch.setattr(coord_mod, "WRITE_RECONCILE_DELAY", 10.0)
+        set_mock = AsyncMock()
+        monkeypatch.setattr(coord_mod, "set_property", set_mock)
+
+        # User disables C1 and USB-A -> desired_port_ctl = 0x06 (0b0110)
+        await coord.async_set_port_power("c1", False)
+        await coord.async_set_port_power("a", False)
+        assert coord._desired_port_ctl == 0x06
+        assert saved_payloads[-1]["desired_port_ctl"] == 0x06
+
+        # Simulate reload from store + power loss reconnect where charger reports 0x0F (all on).
+        coord2 = AD1204UCoordinator(
+            hass,
+            config_entry=SimpleNamespace(entry_id="e1"),
+            address="AA:BB:CC:DD:EE:FF",
+            token=b"\x01" * 12,
+            name="AD1204U",
+            update_interval=30.0,
+            idle_release=0.0,
+            connection_timeout=5.0,
+            bluez_start_notify=False,
+            energy_store=store,
+            restore_ports_on_reconnect=True,
+        )
+        await coord2.async_load_energy_state()
+        assert coord2._desired_port_ctl == 0x06
+        assert coord2._needs_port_restore is True
+
+        fake_client2 = _FakeClient()
+        fake_session2 = SimpleNamespace(requires_reauthentication=False)
+        coord2._client = fake_client2
+        coord2._session = fake_session2
+        monkeypatch.setattr(coord2, "_ensure_connected", AsyncMock(return_value=fake_session2))
+        monkeypatch.setattr(
+            coord_mod,
+            "get_properties",
+            AsyncMock(
+                side_effect=lambda *_a, **_kw: {
+                    (2, 0x10): coord_mod.PropertyValue(2, 0x10, 0, 0x01, 0x10, 0x0F)
+                }
+            ),
+        )
+        set_restore_mock = AsyncMock()
+        monkeypatch.setattr(coord_mod, "set_property", set_restore_mock)
+
+        snap = await coord2._async_update_data()
+        assert snap.port_ctl == 0x06
+        assert coord2._needs_port_restore is False
+        set_restore_mock.assert_awaited_once()
+        assert set_restore_mock.await_args.args[1:4] == (2, 0x0010, 0x06)
+
+        # Simulate another disconnect + reconnect: _needs_port_restore flips back True.
+        await coord2._disconnect()
+        assert coord2._needs_port_restore is True
+        coord2._client = fake_client2
+        coord2._session = fake_session2
+        fake_client2.is_connected = True
+        set_restore_mock.reset_mock()
+        snap2 = await coord2._async_update_data()
+        assert snap2.port_ctl == 0x06
+        set_restore_mock.assert_awaited_once()
+
+        for t in created_tasks:
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(*created_tasks, return_exceptions=True)
+
+    asyncio.run(run())
+
+
+def test_coordinator_restore_ports_on_reconnect_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coord_mod = _install_ha_stubs(monkeypatch)
+    AD1204UCoordinator = coord_mod.AD1204UCoordinator
+
+    async def run() -> None:
+        hass = SimpleNamespace(
+            loop=asyncio.get_running_loop(),
+            async_create_background_task=lambda coro, *, name=None: asyncio.create_task(
+                coro, name=name
+            ),
+        )
+
+        class _FakeStore:
+            async def async_load(self) -> dict[str, object]:
+                return {"desired_port_ctl": 0x06}
+
+            async def async_save(self, _payload: dict[str, object]) -> None:
+                return None
+
+        coord = AD1204UCoordinator(
+            hass,
+            config_entry=SimpleNamespace(entry_id="e1"),
+            address="AA:BB:CC:DD:EE:FF",
+            token=b"\x01" * 12,
+            name="AD1204U",
+            update_interval=30.0,
+            idle_release=0.0,
+            connection_timeout=5.0,
+            bluez_start_notify=False,
+            energy_store=_FakeStore(),
+            restore_ports_on_reconnect=False,
+        )
+        await coord.async_load_energy_state()
+        assert coord._desired_port_ctl == 0x06
+        assert coord._needs_port_restore is False
+
+        fake_client = _FakeClient()
+        fake_session = SimpleNamespace(requires_reauthentication=False)
+        coord._client = fake_client
+        coord._session = fake_session
+        monkeypatch.setattr(coord, "_ensure_connected", AsyncMock(return_value=fake_session))
+        monkeypatch.setattr(
+            coord_mod,
+            "get_properties",
+            AsyncMock(
+                side_effect=lambda *_a, **_kw: {
+                    (2, 0x10): coord_mod.PropertyValue(2, 0x10, 0, 0x01, 0x10, 0x0F)
+                }
+            ),
+        )
+        set_mock = AsyncMock()
+        monkeypatch.setattr(coord_mod, "set_property", set_mock)
+
+        snap = await coord._async_update_data()
+        assert snap.port_ctl == 0x0F
+        set_mock.assert_not_awaited()
+
+        await coord.async_shutdown()
+
+    asyncio.run(run())
