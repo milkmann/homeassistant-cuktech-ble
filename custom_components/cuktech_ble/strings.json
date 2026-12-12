@@ -87,6 +87,14 @@
         "binary_sensor": {
             "port_in_use": {
                 "name": "In use"
+            },
+            "c3_a_merged": {
+                "name": "C3 & USB-A merged output"
+            }
+        },
+        "button": {
+            "reset_settings": {
+                "name": "Reset charger settings"
             }
         },
         "sensor": {
@@ -191,6 +199,15 @@
             },
             "scp_protocol": {
                 "name": "SCP protocol"
+            },
+            "protocol_gate_scp": {
+                "name": "Global SCP protocol"
+            },
+            "protocol_gate_mipps": {
+                "name": "Global MiPPS protocol"
+            },
+            "protocol_gate_ufcs": {
+                "name": "Global UFCS protocol (C1/C2)"
             }
         },
         "select": {
@@ -236,7 +253,11 @@
                     "update_period": "Full-state refresh interval (seconds)",
                     "idle_release": "Release BLE connection after login or last write (seconds, 0 = keep connected)",
                     "connection_timeout": "Connection timeout (seconds)",
-                    "bluez_start_notify": "Use BlueZ start-notify hint (Linux)"
+                    "bluez_start_notify": "Use BlueZ start-notify hint (Linux)",
+                    "restore_ports_on_reconnect": "Restore port power states on reconnect"
+                },
+                "data_description": {
+                    "restore_ports_on_reconnect": "Automatically restore each port's on/off state after a power outage or BLE disconnect (the charger turns all ports back on after power loss)."
                 }
             }
         }

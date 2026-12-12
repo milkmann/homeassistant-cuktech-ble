@@ -34,10 +34,12 @@ from .const import (
     CONF_CONNECTION_TIMEOUT,
     CONF_IDLE_RELEASE,
     CONF_LOCAL_NAME,
+    CONF_RESTORE_PORTS_ON_RECONNECT,
     CONF_UPDATE_PERIOD,
     DEFAULT_CONNECTION_TIMEOUT,
     DEFAULT_DEVICE_NAME,
     DEFAULT_IDLE_RELEASE,
+    DEFAULT_RESTORE_PORTS_ON_RECONNECT,
     DEFAULT_UPDATE_PERIOD,
     DOMAIN,
 )
@@ -452,6 +454,13 @@ class AD1204UOptionsFlow(OptionsFlow):
                     vol.Optional(
                         CONF_BLUEZ_START_NOTIFY,
                         default=options.get(CONF_BLUEZ_START_NOTIFY, False),
+                    ): BooleanSelector(),
+                    vol.Optional(
+                        CONF_RESTORE_PORTS_ON_RECONNECT,
+                        default=options.get(
+                            CONF_RESTORE_PORTS_ON_RECONNECT,
+                            DEFAULT_RESTORE_PORTS_ON_RECONNECT,
+                        ),
                     ): BooleanSelector(),
                 }
             ),

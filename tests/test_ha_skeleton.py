@@ -38,6 +38,7 @@ def test_home_assistant_skeleton_registers_expected_platforms() -> None:
 
     assert "Platform.SENSOR" in init_py
     assert "Platform.BINARY_SENSOR" in init_py
+    assert "Platform.BUTTON" in init_py
     assert "Platform.SWITCH" in init_py
     assert "Platform.SELECT" in init_py
     assert "Platform.NUMBER" in init_py
@@ -51,3 +52,16 @@ def test_verified_switches_are_exposed() -> None:
     assert "AD1204UProtocolSwitch" in switch_py
     assert "port_c1_power" in switch_py
     assert "c1_pd_protocol" in switch_py
+
+
+def test_bundled_lovelace_cards_exist_and_registered() -> None:
+    init_py = Path("custom_components/cuktech_ble/__init__.py").read_text()
+    frontend_dir = Path("custom_components/cuktech_ble/frontend")
+
+    for filename in (
+        "cuktech-charger-card.js",
+        "cuktech-charger-card-calm.js",
+        "cuktech-charger-card-minimal.js",
+    ):
+        assert filename in init_py
+        assert (frontend_dir / filename).is_file()
