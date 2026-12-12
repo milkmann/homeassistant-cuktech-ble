@@ -20,10 +20,12 @@ from .const import (
     CONF_CONNECTION_TIMEOUT,
     CONF_IDLE_RELEASE,
     CONF_LOCAL_NAME,
+    CONF_RESTORE_PORTS_ON_RECONNECT,
     CONF_UPDATE_PERIOD,
     DEFAULT_CONNECTION_TIMEOUT,
     DEFAULT_DEVICE_NAME,
     DEFAULT_IDLE_RELEASE,
+    DEFAULT_RESTORE_PORTS_ON_RECONNECT,
     DEFAULT_UPDATE_PERIOD,
     DOMAIN,
     MANUFACTURER,
@@ -51,7 +53,7 @@ CARD_FILENAMES: tuple[str, ...] = (
     "cuktech-charger-card-calm.js",
     "cuktech-charger-card-minimal.js",
 )
-CARD_VERSION = "1.2.0b2"
+CARD_VERSION = "1.2.0b5"
 _FRONTEND_REGISTERED_KEY = f"{DOMAIN}_frontend_registered"
 
 
@@ -127,6 +129,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: AD1204UConfigEntry) -> b
         ),
         bluez_start_notify=bool(options.get(CONF_BLUEZ_START_NOTIFY, False)),
         energy_store=energy_store,
+        restore_ports_on_reconnect=bool(
+            options.get(
+                CONF_RESTORE_PORTS_ON_RECONNECT,
+                DEFAULT_RESTORE_PORTS_ON_RECONNECT,
+            )
+        ),
     )
     await coordinator.async_load_energy_state()
     try:
