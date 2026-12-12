@@ -13,7 +13,7 @@ import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 
 from cuktech_ble.ports import C3_MERGED_STATUS, decode_port_info
-from cuktech_ble.xiaomi.auth import MiSessionKeys
+from cuktech_ble.xiaomi.auth import MiAuthClient, MiSessionKeys
 from cuktech_ble.xiaomi.properties import (
     ACTION_RESPONSE_METHOD,
     MiotProtocolError,
@@ -88,6 +88,11 @@ def _install_ha_stubs(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     components = types.ModuleType("homeassistant.components")
     bluetooth = types.ModuleType("homeassistant.components.bluetooth")
     bluetooth.async_ble_device_from_address = lambda *a, **kw: None  # type: ignore[attr-defined]
+    bluetooth.BluetoothCallbackMatcher = lambda **kw: kw  # type: ignore[attr-defined]
+    bluetooth.BluetoothScanningMode = SimpleNamespace(  # type: ignore[attr-defined]
+        PASSIVE="passive", ACTIVE="active"
+    )
+    bluetooth.async_register_callback = lambda hass, cb, matcher, mode: (lambda: None)  # type: ignore[attr-defined]
     config_entries = types.ModuleType("homeassistant.config_entries")
 
     class _ConfigEntry:
@@ -101,6 +106,7 @@ def _install_ha_stubs(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
         pass
 
     core.HomeAssistant = _HomeAssistant  # type: ignore[attr-defined]
+    core.callback = lambda fn: fn  # type: ignore[attr-defined]
     exceptions = types.ModuleType("homeassistant.exceptions")
 
     class _ConfigEntryAuthFailed(Exception):
@@ -127,6 +133,9 @@ def _install_ha_stubs(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
             self.data = data
 
         def async_set_update_error(self, _err: object) -> None:
+            return None
+
+        async def async_request_refresh(self) -> None:
             return None
 
         async def async_shutdown(self) -> None:
@@ -557,5 +566,190 @@ def test_coordinator_restore_ports_on_reconnect_disabled(
         set_mock.assert_not_awaited()
 
         await coord.async_shutdown()
+
+    asyncio.run(run())
+
+
+def test_advertisement_triggers_fast_reconnect_with_cooldown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coord_mod = _install_ha_stubs(monkeypatch)
+    AD1204UCoordinator = coord_mod.AD1204UCoordinator
+
+    registered: list[object] = []
+    unsub_calls = 0
+
+    def fake_register(_hass: object, cb: object, _matcher: object, _mode: object):
+        registered.append(cb)
+
+        def _unsub() -> None:
+            nonlocal unsub_calls
+            unsub_calls += 1
+
+        return _unsub
+
+    monkeypatch.setattr(coord_mod.bluetooth, "async_register_callback", fake_register)
+
+    async def run() -> None:
+        created_tasks: list[asyncio.Task[None]] = []
+
+        def _bg_task(coro: object, *, name: str | None = None) -> asyncio.Task[None]:
+            t = asyncio.create_task(coro, name=name)  # type: ignore[arg-type]
+            created_tasks.append(t)
+            return t
+
+        hass = SimpleNamespace(
+            loop=asyncio.get_running_loop(),
+            async_create_background_task=_bg_task,
+        )
+        coord = AD1204UCoordinator(
+            hass,
+            config_entry=SimpleNamespace(entry_id="e1"),
+            address="AA:BB:CC:DD:EE:FF",
+            token=b"\x01" * 12,
+            name="AD1204U",
+            update_interval=120.0,
+            idle_release=0.0,
+            connection_timeout=5.0,
+            bluez_start_notify=False,
+        )
+        refresh_mock = AsyncMock()
+        monkeypatch.setattr(coord, "async_request_refresh", refresh_mock)
+
+        unsub = coord.async_start_bluetooth_listener()
+        assert len(registered) == 1
+        adv_cb = registered[0]
+
+        # Connected client ignores advertisements completely.
+        connected_client = _FakeClient()
+        connected_client.is_connected = True
+        coord._client = connected_client
+        adv_cb(None, None)  # type: ignore[operator]
+        await asyncio.sleep(0)
+        assert refresh_mock.await_count == 0
+
+        # Disconnected: first advertisement immediately requests a refresh.
+        coord._client = None
+        adv_cb(None, None)  # type: ignore[operator]
+        await asyncio.gather(*created_tasks)
+        created_tasks.clear()
+        assert refresh_mock.await_count == 1
+
+        # Within cooldown window: ignored.
+        adv_cb(None, None)  # type: ignore[operator]
+        await asyncio.sleep(0)
+        assert refresh_mock.await_count == 1
+
+        # After cooldown window expires: triggers again.
+        coord._last_adv_reconnect_ts -= coord_mod.ADV_RECONNECT_COOLDOWN_S + 1.0
+        adv_cb(None, None)  # type: ignore[operator]
+        await asyncio.gather(*created_tasks)
+        created_tasks.clear()
+        assert refresh_mock.await_count == 2
+
+        unsub()
+        unsub()  # Idempotent.
+        assert unsub_calls == 1
+        await coord.async_shutdown()
+
+    asyncio.run(run())
+
+
+def test_advertisement_respects_idle_release_until_failed_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coord_mod = _install_ha_stubs(monkeypatch)
+    AD1204UCoordinator = coord_mod.AD1204UCoordinator
+
+    async def run() -> None:
+        created_tasks: list[asyncio.Task[None]] = []
+
+        def _bg_task(coro: object, *, name: str | None = None) -> asyncio.Task[None]:
+            t = asyncio.create_task(coro, name=name)  # type: ignore[arg-type]
+            created_tasks.append(t)
+            return t
+
+        hass = SimpleNamespace(
+            loop=asyncio.get_running_loop(),
+            async_create_background_task=_bg_task,
+        )
+        coord = AD1204UCoordinator(
+            hass,
+            config_entry=SimpleNamespace(entry_id="e1"),
+            address="AA:BB:CC:DD:EE:FF",
+            token=b"\x01" * 12,
+            name="AD1204U",
+            update_interval=120.0,
+            idle_release=0.01,
+            connection_timeout=5.0,
+            bluez_start_notify=False,
+        )
+        refresh_mock = AsyncMock()
+        monkeypatch.setattr(coord, "async_request_refresh", refresh_mock)
+
+        client = _FakeClient()
+        coord._client = client
+        coord._session = SimpleNamespace(requires_reauthentication=False)
+        await coord._idle_release_after(client)
+        assert coord._idle_released is True
+
+        # Advertisement after intentional idle release must not reconnect.
+        coord._handle_bluetooth_event(None, None)
+        await asyncio.sleep(0)
+        assert refresh_mock.await_count == 0
+
+        # If a scheduled refresh then fails (e.g. charger unplugged), _idle_released clears.
+        monkeypatch.setattr(
+            coord,
+            "_ensure_connected",
+            AsyncMock(side_effect=coord_mod.UpdateFailed("offline")),
+        )
+        with pytest.raises(coord_mod.UpdateFailed):
+            await coord._async_update_data()
+        assert coord._idle_released is False
+
+        # Once charger advertises again, reconnect triggers immediately.
+        coord._last_adv_reconnect_ts -= coord_mod.ADV_RECONNECT_COOLDOWN_S + 1.0
+        coord._handle_bluetooth_event(None, None)
+        await asyncio.gather(*created_tasks)
+        assert refresh_mock.await_count == 1
+
+        await coord.async_shutdown()
+
+    asyncio.run(run())
+
+
+def test_unsubscribe_skips_stop_notify_when_disconnected() -> None:
+    async def run() -> None:
+        client = _FakeClient()
+        stop_mock = AsyncMock()
+        client.stop_notify = stop_mock  # type: ignore[method-assign]
+
+        auth = MiAuthClient(client, timeout=0.5)
+        auth._upnp_sub = True
+        auth._avdtp_sub = True
+        auth._subscribed = True
+        client.is_connected = False
+
+        await auth.unsubscribe()
+        stop_mock.assert_not_awaited()
+        assert auth._upnp_sub is False
+        assert auth._avdtp_sub is False
+        assert auth._subscribed is False
+
+        session_auth = _FakeAuth()
+        session_stop_mock = AsyncMock()
+        session_auth._client.stop_notify = session_stop_mock  # type: ignore[method-assign]
+        session = MiSession(session_auth, KEYS, timeout=0.5)
+        await session.subscribe()
+        assert session._reader_task is not None
+
+        session_auth._client.is_connected = False
+        await session.unsubscribe()
+        session_stop_mock.assert_not_awaited()
+        assert session._response_sub is False
+        assert session._control_sub is False
+        assert session._reader_task is None
+        assert session._closing is True
 
     asyncio.run(run())

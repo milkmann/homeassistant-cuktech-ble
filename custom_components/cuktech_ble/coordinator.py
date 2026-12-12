@@ -16,7 +16,7 @@ from bleak.exc import BleakError
 from bleak_retry_connector import establish_connection
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -59,6 +59,7 @@ PORT_BIT_INDEX: dict[str, int] = {"c1": 0, "c2": 1, "c3": 2, "a": 3}
 PROTOCOL_CTL_KEEP_MASK = 0x0808
 PROTOCOL_CTRL_BITS: dict[str, int] = {"scp": 0, "mipps": 1, "ufcs": 2}
 ENERGY_SAVE_INTERVAL_S = 300.0
+ADV_RECONNECT_COOLDOWN_S = 10.0
 
 
 @dataclass
@@ -134,6 +135,10 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         self._restore_ports_on_reconnect = restore_ports_on_reconnect
         self._desired_port_ctl: int | None = None
         self._needs_port_restore = False
+        self._idle_released = False
+        self._last_adv_reconnect_ts = 0.0
+        self._reconnect_task: asyncio.Task[None] | None = None
+        self._unsub_bluetooth: Callable[[], None] | None = None
 
         self._energy = EnergyManager()
         self._energy_store = energy_store
@@ -326,6 +331,11 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
                 await self._disconnect()
 
     async def async_shutdown(self) -> None:
+        unsub_bt = getattr(self, "_unsub_bluetooth", None)
+        self._unsub_bluetooth = None
+        if unsub_bt is not None:
+            unsub_bt()
+
         await self.async_save_energy_state()
         await super().async_shutdown()
 
@@ -334,6 +344,13 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
             self._idle_task = None
             if idle_task is not None and idle_task is not asyncio.current_task():
                 idle_task.cancel()
+            reconnect_task = getattr(self, "_reconnect_task", None)
+            self._reconnect_task = None
+            if (
+                reconnect_task is not None
+                and reconnect_task is not asyncio.current_task()
+            ):
+                reconnect_task.cancel()
             reconcile_task = getattr(self, "_reconcile_task", None)
             self._reconcile_task = None
             reconcile_keys = getattr(self, "_reconcile_keys", None)
@@ -350,6 +367,10 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
             with suppress(asyncio.CancelledError):
                 await idle_task
 
+        if reconnect_task is not None and reconnect_task is not asyncio.current_task():
+            with suppress(asyncio.CancelledError):
+                await reconnect_task
+
         if (
             reconcile_task is not None
             and reconcile_task is not asyncio.current_task()
@@ -364,6 +385,59 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         ):
             with suppress(asyncio.CancelledError):
                 await disconnect_task
+
+    def async_start_bluetooth_listener(self) -> Callable[[], None]:
+        """Subscribe to connectable BLE advertisements for fast reconnect."""
+        if getattr(self, "_unsub_bluetooth", None) is None:
+            self._unsub_bluetooth = bluetooth.async_register_callback(
+                self.hass,
+                self._handle_bluetooth_event,
+                bluetooth.BluetoothCallbackMatcher(
+                    address=self.address,
+                    connectable=True,
+                ),
+                bluetooth.BluetoothScanningMode.PASSIVE,
+            )
+
+        def _unsub() -> None:
+            unsub = getattr(self, "_unsub_bluetooth", None)
+            self._unsub_bluetooth = None
+            if unsub is not None:
+                unsub()
+
+        return _unsub
+
+    @callback
+    def _handle_bluetooth_event(self, _service_info: Any, _change: Any) -> None:
+        if (
+            self._shutdown_requested
+            or getattr(self, "_idle_released", False)
+            or (self._client is not None and self._client.is_connected)
+            or self._connecting_client is not None
+            or self._lock.locked()
+        ):
+            return
+        reconnect_task = getattr(self, "_reconnect_task", None)
+        if reconnect_task is not None and not reconnect_task.done():
+            return
+        now = time.monotonic()
+        if (now - getattr(self, "_last_adv_reconnect_ts", 0.0)) < ADV_RECONNECT_COOLDOWN_S:
+            return
+        self._last_adv_reconnect_ts = now
+        _LOGGER.debug(
+            "AD1204U %s advertisement received while offline; requesting refresh",
+            self.address,
+        )
+        task = self.hass.async_create_background_task(
+            self.async_request_refresh(),
+            name=f"ad1204u_adv_reconnect_{self.address}",
+        )
+        self._reconnect_task = task
+        task.add_done_callback(self._reconnect_task_finished)
+
+    def _reconnect_task_finished(self, task: asyncio.Task[None]) -> None:
+        if getattr(self, "_reconnect_task", None) is task:
+            self._reconnect_task = None
 
     async def _ensure_connected(self) -> MiSession:
         if self._shutdown_requested:
@@ -466,6 +540,7 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
 
         self._connecting_client = None
         self._connection_generation += 1
+        self._idle_released = False
         self._client = client
         self._auth = auth
         self._session = session
@@ -919,6 +994,7 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
                             self._property_values[(2, 0x10)] = optimistic
                             self._schedule_reconcile(((2, 0x10),))
             except UpdateFailed:
+                self._idle_released = False
                 await self._disconnect()
                 raise
             except MiAuthInvalidTokenError as exc:
@@ -927,9 +1003,11 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
                     "The charger rejected the configured BLE token"
                 ) from exc
             except BleakError as exc:
+                self._idle_released = False
                 await self._disconnect()
                 raise UpdateFailed(f"BLE error: {exc}") from exc
             except Exception as exc:
+                self._idle_released = False
                 await self._disconnect()
                 raise UpdateFailed(f"{type(exc).__name__}: {exc}") from exc
 
@@ -991,6 +1069,7 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
                         "releasing BLE connection after %.1fs idle lease",
                         self._idle_release,
                     )
+                    self._idle_released = True
                     await self._disconnect()
         finally:
             if self._idle_task is asyncio.current_task():

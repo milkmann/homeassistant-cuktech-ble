@@ -151,6 +151,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AD1204UConfigEntry) -> b
         hass, entry, address, firmware_version=coordinator.firmware_version
     )
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    entry.async_on_unload(coordinator.async_start_bluetooth_listener())
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await _async_register_frontend(hass)
     return True

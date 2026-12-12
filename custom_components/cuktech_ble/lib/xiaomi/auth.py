@@ -140,6 +140,8 @@ class MiAuthClient:
             to_stop.append(AVDTP_UUID)
             self._avdtp_sub = False
         self._subscribed = False
+        if not getattr(self._client, "is_connected", True):
+            return
         for uuid in to_stop:
             try:
                 await self._client.stop_notify(uuid)

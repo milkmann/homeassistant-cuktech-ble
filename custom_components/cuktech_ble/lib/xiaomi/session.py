@@ -217,12 +217,15 @@ class MiSession:
         if request_task is not None and request_task is not asyncio.current_task():
             request_task.cancel()
 
+        is_connected = bool(getattr(self._auth._client, "is_connected", True))
         for uuid, flag_attr in (
             (MIOT_NOTIFY_UUID, "_response_sub"),
             (MIOT_WRITE_UUID, "_control_sub"),
         ):
             if getattr(self, flag_attr):
                 setattr(self, flag_attr, False)
+                if not is_connected:
+                    continue
                 try:
                     await self._auth._client.stop_notify(uuid)
                 except Exception:  # noqa: BLE001
