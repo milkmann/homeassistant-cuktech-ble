@@ -14,36 +14,50 @@ Everything runs directly inside Home Assistant over standard Bluetooth or an [ES
 ## Why this integration?
 
 - **100% Native & Zero Extra Infrastructure:** Install via HACS, scan a QR code once to fetch the BLE token, and run completely locally.
-- **Built-in Visual Lovelace Card (`custom:cuktech-charger-card`):** Interactive charger display card with live TFT screen pages, one-tap port switches, smart per-port controls, graphs, Auto Light/Dark theme, and EN/RU/UK switching — automatically registered with zero manual resource setup.
-- **Full Hardware Control:** Toggle individual port outputs (`C1`, `C2`, `C3`, `USB-A`), toggle fast-charging protocols per port (`PD`, `PPS`, `UFCS`, `SCP`), configure hardware power-off countdown timers, scene modes, screen settings, and display language.
+- **Built-in Visual Lovelace Cards (3 Styles):** Ready-to-use `cuktech-charger-card` (10 Ultra), `cuktech-charger-card-calm` (muted), and `cuktech-charger-card-minimal` (compact) with a full **visual GUI editor**, vertical/horizontal layouts, frameless mode, live TFT screen pages, `PDO cap` and `C3+A` merged output display, Auto Light/Dark theme, and EN/RU/UK switching — automatically registered with zero manual resource setup.
+- **Full Hardware Control:** Toggle individual port outputs (`C1`, `C2`, `C3`, `USB-A`), toggle fast-charging protocols per port (`PD`, `PPS`, `UFCS`, `SCP`) and global protocol gates, configure hardware power-off countdown timers, scene modes, screen settings, and display language.
+- **Smart BLE Reliability:** Fast ~6s reconnect on BLE advertisement after power loss, optional automatic **port power state restoration** (`restore_ports_on_reconnect`), and **preferred Bluetooth adapter / ESPHome proxy** selection with automatic fallback.
 - **Built-in Energy Metering:** Cumulative `kWh` sensors ready for the Home Assistant **Energy Dashboard**, plus per-port session `Wh` tracking with peak power and state persistence across restarts.
 - **Wh Charge Limit Auto-Shutoff:** Automatically turns off a port once the current charging session delivers a chosen energy cap (`0–1000 Wh`), in `Once` or `Always` mode.
 - **Charging Lifecycle Events:** Native `event` entities (`charge_end` and `limit_reached`) with debounce against brief PD renegotiation dips for clean automations.
 
 ---
 
-## Built-in Lovelace Card
+## Built-in Lovelace Cards
 
-The integration automatically registers `custom:cuktech-charger-card` in Home Assistant — no separate HACS frontend install or manual resource URL is needed.
+The integration automatically registers **three** Lovelace card styles in Home Assistant — no separate HACS frontend install or manual resource URL is needed:
+
+| Card Type | Style | Best For |
+|---|---|---|
+| `custom:cuktech-charger-card` | **10 Ultra** | Full visual charger body, glowing LED bar, 2×2 or 1×4 port grid |
+| `custom:cuktech-charger-card-calm` | **Calm** | Muted low-contrast palette, vertical or horizontal layout, 2×2 or 1×4 port grid |
+| `custom:cuktech-charger-card-minimal` | **Minimal** | Compact horizontal TFT screen + clean 1-line port rows |
+
+All three cards include a **Visual GUI Card Editor** (no YAML required), Auto/Light/Dark themes, EN/RU/UK switching, `PDO cap` power capability badges, and automatic **`C3+A` merged output** display.
 
 ![CUKTECH 10 Ultra Card — Dark & Light Themes](docs/images/card-themes.png)
 
+![CUKTECH Card Variants — Calm Horizontal & Minimal](docs/images/card-variants.png)
+
 ![CUKTECH 10 Ultra Card — Port Controls & TFT Screens](docs/images/card-features.png)
 
-Add a **Manual** card to any dashboard (auto-discovers your charger):
+Add a card from the Dashboard **Add Card** picker (search for `CUKTECH`) or via **Manual** YAML:
 
 ```yaml
 type: custom:cuktech-charger-card
 ```
 
-Optional configuration keys:
+Optional configuration keys (also configurable in the visual editor):
 
 ```yaml
-type: custom:cuktech-charger-card
-title: CUKTECH 10 ULTRA      # Optional subtitle in card header
-theme: auto                  # auto (follows HA theme) | light | dark
-language: en                 # en | ru | uk (can also be toggled on the card)
-prefix: your_entity_prefix   # Optional, if you have multiple chargers
+type: custom:cuktech-charger-card   # or custom:cuktech-charger-card-calm / -minimal
+title: CUKTECH 10 ULTRA             # Optional subtitle in card header
+theme: auto                         # auto (follows HA theme) | light | dark
+language: en                        # en | ru | uk (can also be toggled on the card)
+orientation: vertical               # vertical | horizontal (main & calm)
+ports_layout: grid                  # grid (2x2) | list (1x4) (main & calm)
+show_shell: true                    # false for frameless TFT view
+prefix: your_entity_prefix          # Optional, if you have multiple chargers
 ```
 
 ---
@@ -55,7 +69,9 @@ One parent device (`CUKTECH 10 GaN Charger Ultra`) and four linked port sub-devi
 | Scope | Platform | Entities |
 |---|---|---|
 | **Charger (Parent)** | `sensor` | Total power (`W`), Total energy (`kWh`, Energy Dashboard) |
-| **Charger (Parent)** | `switch` | Port `C1`/`C2`/`C3`/`USB-A` power, USB-A trickle charging, Screen off when idle, Lock screen orientation |
+| **Charger (Parent)** | `switch` | Port `C1`/`C2`/`C3`/`USB-A` power, USB-A trickle charging, Screen off when idle, Lock screen orientation, Global protocol gates (`SCP`, `MiPPS`, `UFCS`) |
+| **Charger (Parent)** | `binary_sensor` | `C3 & USB-A` merged output |
+| **Charger (Parent)** | `button` | Reset charger settings |
 | **Charger (Parent)** | `select` | Scene mode (`AI Mode`, `Hybrid`, `Single`, `Dual`), Screen on time (`1/5/10/30 min`, `Always-On`), Device language (`English`, `Chinese`) |
 | **Per Port (`C1`–`USB-A`)** | `sensor` | Power (`W`), Voltage (`V`), Current (`A`), Energy (`kWh`), Session energy (`Wh` + attributes), Protocol, PDO cap (`W`, diagnostic) |
 | **Per Port (`C1`–`USB-A`)** | `binary_sensor` | In use (active load) |
@@ -114,6 +130,9 @@ Go to **Settings → Devices & services → CUKTECH BLE → Configure**:
 - **Full-state refresh interval (default `30s`):** Fallback reconciliation poll when BLE push notifications are quiet.
 - **Idle release (default `300s`, `0` = stay connected):** Releases the BLE link after inactivity so the Mi Home app can connect if needed. Set to `0` if you want continuous 24/7 live telemetry and Wh limit monitoring.
 - **Connection timeout (default `15s`):** Timeout for BLE connect and MIoT handshake.
+- **Preferred Bluetooth adapter / ESPHome proxy:** Prefer a specific local adapter or ESPHome proxy (useful when a local adapter has a 5-connection limit), waiting up to the configured timeout before falling back to any available path.
+- **Wait time for preferred adapter / proxy (default `0s`):** How long to wait for the preferred proxy to become the top-scoring path before falling back (`0` = do not wait).
+- **Restore port power states on reconnect:** Automatically restores each port's on/off state after a power outage or BLE disconnect (the charger itself resets all ports to ON after power loss).
 - **BlueZ start-notify hint (Linux):** Optional workaround for certain Linux BlueZ adapters.
 
 ---
