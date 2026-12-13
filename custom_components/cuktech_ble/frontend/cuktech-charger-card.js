@@ -1,6 +1,6 @@
 const CARD_TAG = "cuktech-charger-card";
 const EDITOR_TAG = "cuktech-charger-card-editor";
-const CARD_VERSION = "1.2.0";
+const CARD_VERSION = "1.2.2";
 const LANG_ORDER = ["en", "ru", "uk"];
 const LANG_STORAGE_KEY = "cuktech_card_lang";
 
@@ -13,6 +13,7 @@ const I18N = {
     activeState: "ACTIVE",
     onState: "ON",
     offState: "OFF",
+    mergedTag: "C3+A",
     disabled: "Disabled",
     allOnBtn: "ALL ON",
     controlsSuffix: "Controls",
@@ -66,6 +67,7 @@ const I18N = {
     activeState: "ЗАРЯД",
     onState: "ВКЛ",
     offState: "ВЫКЛ",
+    mergedTag: "C3+A",
     disabled: "Отключён",
     allOnBtn: "ВКЛ. ВСЕ",
     controlsSuffix: "Настройки",
@@ -119,6 +121,7 @@ const I18N = {
     activeState: "ЗАРЯД",
     onState: "УВІМК",
     offState: "ВИМК",
+    mergedTag: "C3+A",
     disabled: "Вимкнено",
     allOnBtn: "УВІМК. ВСІ",
     controlsSuffix: "Налаштування",
@@ -257,6 +260,7 @@ const INACTIVE_PROTOCOLS = new Set(["", "idle", "unknown", "none", "off", "null"
 const IDLE_SCREEN_SUFFIXES = ["screen_off_when_idle", "screen_idle_off", "idle_screen_off", "screen_off", "auto_screen_off"];
 const LOCK_ROT_SUFFIXES = ["lock_screen_orientation", "lock_screen_rotation", "screen_rotation_lock", "lock_rotation", "screen_rotation"];
 const SCENE_SUFFIXES = ["scene_mode", "work_mode", "charging_mode", "mode"];
+const MERGED_OUTPUT_SUFFIXES = ["c3_usb_a_merged_output", "c3_a1_merged_output", "merged_output"];
 
 const CARD_CSS = `
   :host {
@@ -633,6 +637,14 @@ const CARD_CSS = `
     display: grid;
     grid-template-columns: repeat(2, 1fr);
     gap: 5px;
+  }
+
+  .tft-grid.is-merged-c3-a .tft-cell[data-port="usb_a"] {
+    display: none;
+  }
+
+  .tft-grid.is-merged-c3-a .tft-cell[data-port="c3"] {
+    grid-column: 1 / -1;
   }
 
   .tft-cell {
@@ -1060,6 +1072,10 @@ const CARD_CSS = `
     background: linear-gradient(155deg, rgba(var(--p-rgb), 0.13) 0%, rgba(19, 25, 34, 0.96) 68%);
     border-color: rgba(var(--p-rgb), 0.55);
     box-shadow: 0 8px 20px rgba(var(--p-rgb), 0.12);
+  }
+
+  .port-card.is-merged {
+    border-color: rgba(var(--p-rgb), 0.45);
   }
 
   .port-card.is-off {
@@ -2250,7 +2266,7 @@ class CuktechChargerCard extends HTMLElement {
   _resolvePrefix() {
     const rawPrefix = this._config.prefix || this._config.device_prefix;
     if (rawPrefix) {
-      return String(rawPrefix).trim().replace(/^sensor\./, "");
+      return String(rawPrefix).trim().replace(/^(sensor|binary_sensor|switch)\./, "");
     }
     if (!this._hass || !this._hass.states) {
       return null;
@@ -2297,6 +2313,8 @@ class CuktechChargerCard extends HTMLElement {
     const sceneObj = this._findEntity("select", prefix, SCENE_SUFFIXES);
     const screenIdleObj = this._findEntity("switch", prefix, IDLE_SCREEN_SUFFIXES);
     const lockOrientObj = this._findEntity("switch", prefix, LOCK_ROT_SUFFIXES);
+    const mergedObj = this._findEntity("binary_sensor", prefix, MERGED_OUTPUT_SUFFIXES);
+    const isMerged = mergedObj?.state === "on";
     const t = this._t();
 
     let anyAvailable = !this._isUnavailable(totalPowerObj);
@@ -2331,8 +2349,9 @@ class CuktechChargerCard extends HTMLElement {
 
       const rawProto = String(protoObj?.state ?? "").trim().toLowerCase();
       const hasProtocol = !INACTIVE_PROTOCOLS.has(rawProto);
-      const isActive = isSwOn && (hasProtocol || inUseObj?.state === "on" || power > 0.05);
-      if (isActive) {
+      const isMergedPort = isMerged && (p === "c3" || p === "usb_a");
+      const isActive = isSwOn && (hasProtocol || inUseObj?.state === "on" || power > 0.05 || isMergedPort);
+      if (isActive && !(isMerged && p === "usb_a")) {
         activeCount += 1;
       }
 
@@ -2340,9 +2359,16 @@ class CuktechChargerCard extends HTMLElement {
         ? (PROTOCOL_LABELS[rawProto] || rawProto.toUpperCase())
         : (isActive ? "ACTIVE" : "IDLE");
       const capSuffix = pdoCap !== null && pdoCap > 0 ? ` · ${Math.round(pdoCap)}${t.unitW}` : "";
-      const protocol = !isSwOn
-        ? t.offState
-        : (isActive ? `${baseProto}${capSuffix}` : "IDLE");
+      let protocol;
+      if (!isSwOn) {
+        protocol = t.offState;
+      } else if (isMerged && p === "c3") {
+        protocol = hasProtocol ? `${t.mergedTag} · ${baseProto}${capSuffix}` : t.mergedTag;
+      } else if (isMerged && p === "usb_a") {
+        protocol = t.mergedTag;
+      } else {
+        protocol = isActive ? `${baseProto}${capSuffix}` : "IDLE";
+      }
 
       const protoSwitches = meta.protocols.map((ps) => {
         const entityId = `switch.${prefix}_${ps.suffix}`;
@@ -2369,6 +2395,7 @@ class CuktechChargerCard extends HTMLElement {
         isSwOn,
         swUnavailable,
         isActive,
+        isMergedPort,
         power,
         voltage,
         current,
@@ -2402,6 +2429,7 @@ class CuktechChargerCard extends HTMLElement {
       totalW,
       totalKwh,
       activeCount,
+      isMerged,
       sceneLabel,
       ports,
     };
@@ -2738,6 +2766,7 @@ class CuktechChargerCard extends HTMLElement {
       // TFT screen cell (tap = toggle port power)
       const cell = document.createElement("div");
       cell.className = "tft-cell";
+      cell.dataset.port = meta.key;
       cell.style.cssText = styleVars;
       cell.title = `Toggle ${meta.label} power`;
       cell.innerHTML = `
@@ -2878,6 +2907,7 @@ class CuktechChargerCard extends HTMLElement {
 
       this._portEls[meta.key] = {
         cell,
+        cellHead: cell.querySelector(".tft-cell-head"),
         cellW: cell.querySelector(".tft-cell-w"),
         cellU: cell.querySelector(".tft-cell-u"),
         cellBar: cell.querySelector(".tft-bar-fill"),
@@ -3031,6 +3061,7 @@ class CuktechChargerCard extends HTMLElement {
       totalW: snap.totalW,
       totalKwh: snap.totalKwh,
       activeCount: snap.activeCount,
+      isMerged: snap.isMerged,
       sceneLabel: snap.sceneLabel,
       screenIdleOn: snap.screenIdleOn,
       lockOrientOn: snap.lockOrientOn,
@@ -3073,6 +3104,7 @@ class CuktechChargerCard extends HTMLElement {
     this._els.ledPill.title = t.ledTooltip;
 
     // TFT pages & dots
+    this._els.tftGrid.classList.toggle("is-merged-c3-a", snap.isMerged);
     this._els.pages.forEach((pg, idx) => pg.classList.toggle("is-active", idx === this._tftPage));
     this._els.dots.forEach((dot, idx) => dot.classList.toggle("is-active", idx === this._tftPage));
 
@@ -3109,6 +3141,7 @@ class CuktechChargerCard extends HTMLElement {
 
       refs.cell.classList.toggle("is-off", isOff);
       refs.cell.classList.toggle("is-active", p.isActive && !isOff);
+      refs.cellHead.textContent = p.meta.key === "c3" && snap.isMerged ? t.mergedTag : p.meta.short;
       if (isOff) {
         refs.cellW.textContent = t.offState;
         refs.cellU.textContent = "";
@@ -3129,6 +3162,7 @@ class CuktechChargerCard extends HTMLElement {
 
       refs.pCard.classList.toggle("is-off", isOff);
       refs.pCard.classList.toggle("is-active", p.isActive && !isOff);
+      refs.pCard.classList.toggle("is-merged", p.isMergedPort && !isOff);
       refs.pCard.classList.toggle("is-selected", this._selectedPort === p.meta.key);
       refs.pbar.style.width = `${pct.toFixed(1)}%`;
 
