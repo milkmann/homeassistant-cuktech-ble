@@ -1,6 +1,6 @@
 const CARD_TAG = "cuktech-charger-card-minimal";
 const EDITOR_TAG = "cuktech-charger-card-minimal-editor";
-const CARD_VERSION = "1.2.0";
+const CARD_VERSION = "1.3.2";
 const LANG_ORDER = ["en", "ru", "uk"];
 const LANG_STORAGE_KEY = "cuktech_card_minimal_lang";
 
@@ -12,6 +12,7 @@ const I18N = {
     activeSuffix: "ACTIVE",
     onState: "ON",
     offState: "OFF",
+    mergedTag: "C3+A",
     allOnBtn: "ALL ON",
     autoOffLabel: "Auto-off (W)",
     timerLabel: "Timer (min)",
@@ -40,6 +41,7 @@ const I18N = {
     activeSuffix: "АКТИВ",
     onState: "ВКЛ",
     offState: "ВЫКЛ",
+    mergedTag: "C3+A",
     allOnBtn: "ВКЛ. ВСЕ",
     autoOffLabel: "Авто-откл. (Вт)",
     timerLabel: "Таймер (мин)",
@@ -68,6 +70,7 @@ const I18N = {
     activeSuffix: "АКТИВ",
     onState: "УВІМК",
     offState: "ВИМК",
+    mergedTag: "C3+A",
     allOnBtn: "УВІМК. ВСІ",
     autoOffLabel: "Авто-вимк. (Вт)",
     timerLabel: "Таймер (хв)",
@@ -180,6 +183,7 @@ const SCENE_LABELS = {
 const IDLE_SCREEN_SUFFIXES = ["screen_off_when_idle", "screen_idle_off", "idle_screen_off", "screen_off", "auto_screen_off"];
 const LOCK_ROT_SUFFIXES = ["lock_screen_orientation", "lock_screen_rotation", "screen_rotation_lock", "lock_rotation", "screen_rotation"];
 const SCENE_SUFFIXES = ["scene_mode", "work_mode", "charging_mode", "mode"];
+const MERGED_OUTPUT_SUFFIXES = ["c3_usb_a_merged_output", "c3_a1_merged_output", "merged_output"];
 
 const CARD_CSS = `
   :host {
@@ -414,6 +418,27 @@ const CARD_CSS = `
     min-height: 0;
   }
 
+  /* Объединение ячеек C3 и A1 в корпусе (правый столбец: строки 1 и 2) */
+  .tft-grid-3x2.is-merged-c3-a1 #tft-cell-usb_a {
+    display: none;
+  }
+
+  .tft-grid-3x2.is-merged-c3-a1 #tft-cell-c3 {
+    grid-area: 1 / 3 / 3 / 4 !important;
+    border: 1.5px solid #48484e;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+    justify-content: space-between;
+    padding: 9px 8px;
+  }
+
+  .tft-grid-3x2.is-merged-c3-a1 #tft-cell-c3 .tft-cell-w {
+    font-size: 17px;
+  }
+
+  .tft-grid-3x2.is-merged-c3-a1 #tft-cell-c3 .tft-cell-sub {
+    font-size: 9.5px;
+  }
+
   .tft-summary-box {
     grid-area: summary;
     display: flex;
@@ -496,6 +521,7 @@ const CARD_CSS = `
     justify-content: space-between;
     min-width: 0;
     min-height: 0;
+    box-sizing: border-box;
     transition: background 0.15s ease, opacity 0.2s ease;
   }
 
@@ -535,6 +561,7 @@ const CARD_CSS = `
   .tft-cell-port {
     color: var(--p-accent, #e4e4e7);
     font-weight: 700;
+    white-space: nowrap;
   }
 
   .tft-cell-w {
@@ -791,6 +818,22 @@ const CARD_CSS = `
     gap: 5px;
   }
 
+  /* Объединение ячеек C3 и A1 в режиме без корпуса (нижний ряд: столбцы 1 и 2) */
+  .charger-stage.is-frameless .tft-grid-3x2.is-merged-c3-a1 #tft-cell-c3 {
+    grid-area: 3 / 1 / 4 / 3 !important;
+    border: 1.5px solid #48484e;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+    padding: 5px 8px;
+  }
+
+  .charger-stage.is-frameless .tft-grid-3x2.is-merged-c3-a1 #tft-cell-c3 .tft-cell-w {
+    font-size: 14px;
+  }
+
+  .charger-stage.is-frameless .tft-grid-3x2.is-merged-c3-a1 #tft-cell-c3 .tft-cell-sub {
+    font-size: 9px;
+  }
+
   .charger-stage.is-frameless .tft-summary-box {
     padding: 2px 4px 4px;
     background: none;
@@ -887,6 +930,10 @@ const CARD_CSS = `
     background: var(--ct-surface-hover);
   }
 
+  .port-card.is-merged {
+    border: 1px solid rgba(142, 142, 147, 0.22);
+  }
+
   .port-main {
     display: flex;
     align-items: center;
@@ -943,7 +990,8 @@ const CARD_CSS = `
     white-space: nowrap;
   }
 
-  .port-card.is-active .port-proto {
+  .port-card.is-active .port-proto,
+  .port-card.is-merged .port-proto {
     color: var(--ct-text-strong);
     background: var(--ct-surface-active);
   }
@@ -1449,7 +1497,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
   _resolvePrefix() {
     const raw = this._config.prefix || this._config.device_prefix;
     if (raw) {
-      return String(raw).trim().replace(/^sensor\./, "");
+      return String(raw).trim().replace(/^(sensor|binary_sensor|switch)\./, "");
     }
     if (!this._hass?.states) return null;
     for (const entityId of Object.keys(this._hass.states)) {
@@ -1694,7 +1742,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
                       <div class="tft-cell" style="grid-area:${p.area};--p-accent:${p.accent}" data-port="${p.key}" id="tft-cell-${p.key}">
                         <div class="tft-cell-bar" id="tft-bar-${p.key}" style="width:0%"></div>
                         <div class="tft-cell-head">
-                          <span class="tft-cell-port">${p.short}</span>
+                          <span class="tft-cell-port" id="tft-port-lbl-${p.key}">${p.short}</span>
                           <span id="tft-proto-${p.key}">IDLE</span>
                         </div>
                         <div class="tft-cell-w" id="tft-w-${p.key}">0W</div>
@@ -2003,6 +2051,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
     const sceneSt = this._findEntity("select", SCENE_SUFFIXES, prefix);
     const idleSt = this._findEntity("switch", IDLE_SCREEN_SUFFIXES, prefix);
     const rotSt = this._findEntity("switch", LOCK_ROT_SUFFIXES, prefix);
+    const mergedSt = this._findEntity("binary_sensor", MERGED_OUTPUT_SUFFIXES, prefix);
 
     const portSig = PORTS.map((p) => {
       const swId = this._portSwitchEntity(p.key, prefix);
@@ -2039,6 +2088,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
       scene: sceneSt?.state,
       idle: idleSt?.state,
       rot: rotSt?.state,
+      merged: mergedSt?.state,
       portSig,
     });
     if (sig === this._lastSig) return;
@@ -2054,6 +2104,12 @@ class CuktechChargerCardMinimal extends HTMLElement {
 
     const online = Boolean(totalSt && totalSt.state !== "unavailable" && totalSt.state !== "unknown");
     const totalW = this._num("total_power", 0, prefix);
+    const isMerged = mergedSt?.state === "on";
+
+    const tftGrid = root.getElementById("tft-grid");
+    if (tftGrid) {
+      tftGrid.classList.toggle("is-merged-c3-a1", isMerged);
+    }
 
     const blePill = root.getElementById("ble-pill");
     const bleText = root.getElementById("ble-text");
@@ -2156,8 +2212,16 @@ class CuktechChargerCardMinimal extends HTMLElement {
         ? PROTOCOL_LABELS[protoRaw] || protoSt.state.trim().toUpperCase()
         : "IDLE";
 
-      const isActive = isSwOn && (hasProtocol || w > 0.3);
-      if (isActive) activeCount++;
+      const isMergedPort = isMerged && (p.key === "c3" || p.key === "usb_a");
+      const isActive = isSwOn && (hasProtocol || w > 0.3 || isMergedPort);
+      if (isActive && !(isMerged && p.key === "usb_a")) {
+        activeCount++;
+      }
+
+      const tftPortLbl = root.getElementById(`tft-port-lbl-${p.key}`);
+      if (tftPortLbl) {
+        tftPortLbl.textContent = p.key === "c3" && isMerged ? this._t("mergedTag") : p.short;
+      }
 
       const tftCell = root.getElementById(`tft-cell-${p.key}`);
       if (tftCell) {
@@ -2182,6 +2246,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
       if (card) {
         card.classList.toggle("is-off", !isSwOn);
         card.classList.toggle("is-active", isActive);
+        card.classList.toggle("is-merged", isMergedPort);
         card.classList.toggle("is-expanded", this._expandedPort === p.key);
       }
 
@@ -2189,6 +2254,13 @@ class CuktechChargerCardMinimal extends HTMLElement {
       if (pProto) {
         if (!isSwOn) {
           pProto.textContent = this._t("offState");
+        } else if (isMerged && p.key === "c3") {
+          const baseProto = hasProtocol ? protoLabel : this._t("mergedTag");
+          pProto.textContent = baseProto === this._t("mergedTag")
+            ? this._t("mergedTag")
+            : `${this._t("mergedTag")} · ${baseProto}`;
+        } else if (isMerged && p.key === "usb_a") {
+          pProto.textContent = this._t("mergedTag");
         } else if (isActive) {
           const baseProto = hasProtocol ? protoLabel : "ACTIVE";
           pProto.textContent = capFormatted !== null
