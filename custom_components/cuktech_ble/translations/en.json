@@ -253,10 +253,14 @@
                     "update_period": "Full-state refresh interval (seconds)",
                     "idle_release": "Release BLE connection after login or last write (seconds, 0 = keep connected)",
                     "connection_timeout": "Connection timeout (seconds)",
+                    "preferred_proxy": "Preferred Bluetooth adapter / ESPHome proxy",
+                    "preferred_proxy_timeout": "Wait time for preferred adapter / proxy (seconds)",
                     "bluez_start_notify": "Use BlueZ start-notify hint (Linux)",
                     "restore_ports_on_reconnect": "Restore port power states on reconnect"
                 },
                 "data_description": {
+                    "preferred_proxy": "Prefer a specific local Bluetooth adapter or ESPHome proxy when connecting. Home Assistant still selects the best-scoring path by RSSI and free slots, so this option waits for the chosen proxy up to the configured timeout before falling back.",
+                    "preferred_proxy_timeout": "How long to wait for the preferred adapter or proxy to become the top-scoring path before connecting through any available adapter (0 = do not wait).",
                     "restore_ports_on_reconnect": "Automatically restore each port's on/off state after a power outage or BLE disconnect (the charger turns all ports back on after power loss)."
                 }
             }

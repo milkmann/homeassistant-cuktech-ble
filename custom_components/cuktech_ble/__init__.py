@@ -20,16 +20,20 @@ from .const import (
     CONF_CONNECTION_TIMEOUT,
     CONF_IDLE_RELEASE,
     CONF_LOCAL_NAME,
+    CONF_PREFERRED_PROXY,
+    CONF_PREFERRED_PROXY_TIMEOUT,
     CONF_RESTORE_PORTS_ON_RECONNECT,
     CONF_UPDATE_PERIOD,
     DEFAULT_CONNECTION_TIMEOUT,
     DEFAULT_DEVICE_NAME,
     DEFAULT_IDLE_RELEASE,
+    DEFAULT_PREFERRED_PROXY_TIMEOUT,
     DEFAULT_RESTORE_PORTS_ON_RECONNECT,
     DEFAULT_UPDATE_PERIOD,
     DOMAIN,
     MANUFACTURER,
     MODEL,
+    NO_PREFERRED_PROXY,
 )
 from .coordinator import AD1204UCoordinator
 from .entity import PORT_LABELS
@@ -133,6 +137,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: AD1204UConfigEntry) -> b
             options.get(
                 CONF_RESTORE_PORTS_ON_RECONNECT,
                 DEFAULT_RESTORE_PORTS_ON_RECONNECT,
+            )
+        ),
+        preferred_proxy=str(
+            options.get(CONF_PREFERRED_PROXY, NO_PREFERRED_PROXY) or NO_PREFERRED_PROXY
+        ),
+        preferred_proxy_timeout=float(
+            options.get(
+                CONF_PREFERRED_PROXY_TIMEOUT,
+                DEFAULT_PREFERRED_PROXY_TIMEOUT,
             )
         ),
     )

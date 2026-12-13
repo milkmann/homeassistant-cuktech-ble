@@ -21,6 +21,8 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
+    DEFAULT_PREFERRED_PROXY_TIMEOUT,
+    NO_PREFERRED_PROXY,
     WRITE_CONFIRM_TIMEOUT,
     WRITE_RECONCILE_DELAY,
     WRITE_RESPONSE_GRACE,
@@ -49,6 +51,7 @@ from .lib.xiaomi.properties import (
     set_property,
 )
 from .lib.xiaomi.session import MiSession, MiSessionTimeout
+from .proxy import wait_for_preferred_proxy
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -102,6 +105,8 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         bluez_start_notify: bool,
         energy_store: Any | None = None,
         restore_ports_on_reconnect: bool = False,
+        preferred_proxy: str = NO_PREFERRED_PROXY,
+        preferred_proxy_timeout: float = DEFAULT_PREFERRED_PROXY_TIMEOUT,
     ) -> None:
         super().__init__(
             hass,
@@ -135,6 +140,8 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         self._restore_ports_on_reconnect = restore_ports_on_reconnect
         self._desired_port_ctl: int | None = None
         self._needs_port_restore = False
+        self._preferred_proxy = preferred_proxy or NO_PREFERRED_PROXY
+        self._preferred_proxy_timeout = preferred_proxy_timeout
         self._idle_released = False
         self._last_adv_reconnect_ts = 0.0
         self._reconnect_task: asyncio.Task[None] | None = None
@@ -462,6 +469,22 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
             or self._session is not None
         ):
             await self._disconnect()
+
+        preferred_proxy = getattr(self, "_preferred_proxy", NO_PREFERRED_PROXY)
+        if preferred_proxy and preferred_proxy != NO_PREFERRED_PROXY:
+            await wait_for_preferred_proxy(
+                self.hass,
+                self.address,
+                self.device_name or self.address,
+                preferred_proxy,
+                getattr(
+                    self,
+                    "_preferred_proxy_timeout",
+                    DEFAULT_PREFERRED_PROXY_TIMEOUT,
+                ),
+            )
+            if self._shutdown_requested:
+                raise UpdateFailed("Coordinator is shutting down")
 
         ble_device = bluetooth.async_ble_device_from_address(
             self.hass, self.address, connectable=True

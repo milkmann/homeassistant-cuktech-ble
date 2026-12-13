@@ -21,6 +21,7 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -34,14 +35,18 @@ from .const import (
     CONF_CONNECTION_TIMEOUT,
     CONF_IDLE_RELEASE,
     CONF_LOCAL_NAME,
+    CONF_PREFERRED_PROXY,
+    CONF_PREFERRED_PROXY_TIMEOUT,
     CONF_RESTORE_PORTS_ON_RECONNECT,
     CONF_UPDATE_PERIOD,
     DEFAULT_CONNECTION_TIMEOUT,
     DEFAULT_DEVICE_NAME,
     DEFAULT_IDLE_RELEASE,
+    DEFAULT_PREFERRED_PROXY_TIMEOUT,
     DEFAULT_RESTORE_PORTS_ON_RECONNECT,
     DEFAULT_UPDATE_PERIOD,
     DOMAIN,
+    NO_PREFERRED_PROXY,
 )
 from .lib.constants import AD1204_LOCAL_NAME, AD1204_PRODUCT_ID
 from .lib.fe95 import parse_fe95
@@ -56,6 +61,7 @@ from .lib.xiaomi_cloud import (
     start_qr_login,
     wait_for_qr_scan,
 )
+from .proxy import connectable_proxies
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -418,6 +424,7 @@ class AD1204UOptionsFlow(OptionsFlow):
             return self.async_create_entry(title="", data=user_input)
 
         options = self._config_entry.options
+        preferred_proxy = str(options.get(CONF_PREFERRED_PROXY) or NO_PREFERRED_PROXY)
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -452,6 +459,27 @@ class AD1204UOptionsFlow(OptionsFlow):
                         )
                     ),
                     vol.Optional(
+                        CONF_PREFERRED_PROXY,
+                        default=preferred_proxy,
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=_proxy_options(self.hass, preferred_proxy),
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_PREFERRED_PROXY_TIMEOUT,
+                        default=options.get(
+                            CONF_PREFERRED_PROXY_TIMEOUT,
+                            DEFAULT_PREFERRED_PROXY_TIMEOUT,
+                        ),
+                    ): NumberSelector(
+                        NumberSelectorConfig(
+                            min=0, max=120, step=1, mode=NumberSelectorMode.BOX,
+                            unit_of_measurement="s",
+                        )
+                    ),
+                    vol.Optional(
                         CONF_BLUEZ_START_NOTIFY,
                         default=options.get(CONF_BLUEZ_START_NOTIFY, False),
                     ): BooleanSelector(),
@@ -465,6 +493,24 @@ class AD1204UOptionsFlow(OptionsFlow):
                 }
             ),
         )
+
+
+def _proxy_options(hass: Any, selected: str | None = None) -> list[SelectOptionDict]:
+    """List connectable Bluetooth adapters/proxies plus an Auto fallback option."""
+    proxies = connectable_proxies(hass)
+    if selected and selected != NO_PREFERRED_PROXY and selected not in proxies:
+        proxies[selected] = f"{selected} (offline)"
+
+    return [
+        SelectOptionDict(
+            value=NO_PREFERRED_PROXY,
+            label="Auto (any available adapter)",
+        ),
+        *(
+            SelectOptionDict(value=source, label=name)
+            for source, name in proxies.items()
+        ),
+    ]
 
 
 def _looks_like_ad1204u(info: BluetoothServiceInfoBleak) -> bool:

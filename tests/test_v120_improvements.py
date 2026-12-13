@@ -93,6 +93,8 @@ def _install_ha_stubs(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
         PASSIVE="passive", ACTIVE="active"
     )
     bluetooth.async_register_callback = lambda hass, cb, matcher, mode: (lambda: None)  # type: ignore[attr-defined]
+    bluetooth.async_current_scanners = lambda hass: []  # type: ignore[attr-defined]
+    bluetooth.async_scanner_devices_by_address = lambda hass, address, connectable=True: []  # type: ignore[attr-defined]
     config_entries = types.ModuleType("homeassistant.config_entries")
 
     class _ConfigEntry:
@@ -751,5 +753,172 @@ def test_unsubscribe_skips_stop_notify_when_disconnected() -> None:
         assert session._control_sub is False
         assert session._reader_task is None
         assert session._closing is True
+
+    asyncio.run(run())
+
+
+def test_connectable_proxies_and_best_connection_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_ha_stubs(monkeypatch)
+    import importlib
+
+    proxy_mod = importlib.import_module("custom_components.cuktech_ble.proxy")
+
+    scanners = [
+        SimpleNamespace(source="hci0", name="NUC BlueZ", connectable=True),
+        SimpleNamespace(source="esp-passive", name="ESP Passive", connectable=False),
+        SimpleNamespace(source="esp-living", name="", connectable=True),
+    ]
+    monkeypatch.setattr(
+        proxy_mod.bluetooth, "async_current_scanners", lambda _hass: scanners
+    )
+    assert proxy_mod.connectable_proxies(SimpleNamespace()) == {
+        "hci0": "NUC BlueZ",
+        "esp-living": "esp-living",
+    }
+
+    def _make_dev(source: str, rssi: int, free_slots: int, score: int) -> object:
+        scanner = SimpleNamespace(
+            source=source,
+            name=source,
+            connector=None,
+            get_allocations=lambda: SimpleNamespace(free=free_slots),
+        )
+        return SimpleNamespace(
+            scanner=scanner,
+            advertisement=SimpleNamespace(rssi=rssi),
+            score_connection_path=lambda _diff: score,
+        )
+
+    # Saturated proxy (free=0) is skipped in favor of next best path with free slots.
+    full_hci0 = _make_dev("hci0", -55, free_slots=0, score=90)
+    free_esp = _make_dev("esp-living", -65, free_slots=2, score=80)
+    low_esp = _make_dev("esp-hall", -80, free_slots=3, score=40)
+    best = proxy_mod._best_connection_path([low_esp, full_hci0, free_esp])
+    assert best is free_esp
+    assert proxy_mod._best_connection_path([]) is None
+
+
+def test_wait_for_preferred_proxy_waits_then_falls_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_ha_stubs(monkeypatch)
+    import importlib
+
+    proxy_mod = importlib.import_module("custom_components.cuktech_ble.proxy")
+    monkeypatch.setattr(proxy_mod, "_PREFERRED_PROXY_POLL", 0.01)
+
+    async def run() -> None:
+        hass = SimpleNamespace()
+        calls = 0
+
+        def _make_path(source: str, rssi: int) -> object:
+            return SimpleNamespace(
+                scanner=SimpleNamespace(
+                    source=source,
+                    name=source,
+                    connector=SimpleNamespace(can_connect=lambda: True),
+                ),
+                advertisement=SimpleNamespace(rssi=rssi),
+            )
+
+        # NO_PREFERRED_PROXY returns immediately without querying scanners.
+        def _fail_if_called(*_a: object, **_kw: object) -> list[object]:
+            raise AssertionError("should not poll when proxy is auto")
+
+        monkeypatch.setattr(
+            proxy_mod.bluetooth, "async_scanner_devices_by_address", _fail_if_called
+        )
+        await proxy_mod.wait_for_preferred_proxy(
+            hass, "AA:BB:CC:DD:EE:FF", "AD1204U", "auto", 1.0
+        )
+
+        # Case 1: preferred proxy starts unavailable, appears on 3rd poll and wins.
+        def _paths_appear(*_a: object, **_kw: object) -> list[object]:
+            nonlocal calls
+            calls += 1
+            if calls < 3:
+                return [_make_path("hci0", -70)]
+            return [_make_path("hci0", -70), _make_path("esp-living", -50)]
+
+        monkeypatch.setattr(
+            proxy_mod.bluetooth, "async_scanner_devices_by_address", _paths_appear
+        )
+        await proxy_mod.wait_for_preferred_proxy(
+            hass, "AA:BB:CC:DD:EE:FF", "AD1204U", "esp-living", 1.0
+        )
+        assert calls == 3
+
+        # Case 2: preferred proxy never becomes best path -> returns cleanly after timeout.
+        monkeypatch.setattr(
+            proxy_mod.bluetooth,
+            "async_scanner_devices_by_address",
+            lambda *_a, **_kw: [_make_path("hci0", -45)],
+        )
+        await proxy_mod.wait_for_preferred_proxy(
+            hass, "AA:BB:CC:DD:EE:FF", "AD1204U", "esp-living", 0.03
+        )
+
+    asyncio.run(run())
+
+
+def test_coordinator_ensure_connected_respects_preferred_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coord_mod = _install_ha_stubs(monkeypatch)
+    AD1204UCoordinator = coord_mod.AD1204UCoordinator
+
+    async def run() -> None:
+        hass = SimpleNamespace(
+            loop=asyncio.get_running_loop(),
+            async_create_background_task=lambda coro, *, name=None: asyncio.create_task(
+                coro, name=name
+            ),
+        )
+        wait_mock = AsyncMock()
+        monkeypatch.setattr(coord_mod, "wait_for_preferred_proxy", wait_mock)
+        monkeypatch.setattr(
+            coord_mod.bluetooth, "async_ble_device_from_address", lambda *_a, **_kw: None
+        )
+
+        coord_auto = AD1204UCoordinator(
+            hass,
+            config_entry=SimpleNamespace(entry_id="e1"),
+            address="AA:BB:CC:DD:EE:FF",
+            token=b"\x01" * 12,
+            name="AD1204U",
+            update_interval=30.0,
+            idle_release=0.0,
+            connection_timeout=5.0,
+            bluez_start_notify=False,
+            preferred_proxy="auto",
+            preferred_proxy_timeout=12.0,
+        )
+        with pytest.raises(coord_mod.UpdateFailed, match="not currently visible"):
+            await coord_auto._ensure_connected()
+        wait_mock.assert_not_awaited()
+
+        coord_esp = AD1204UCoordinator(
+            hass,
+            config_entry=SimpleNamespace(entry_id="e1"),
+            address="AA:BB:CC:DD:EE:FF",
+            token=b"\x01" * 12,
+            name="AD1204U",
+            update_interval=30.0,
+            idle_release=0.0,
+            connection_timeout=5.0,
+            bluez_start_notify=False,
+            preferred_proxy="esp-living",
+            preferred_proxy_timeout=12.0,
+        )
+        with pytest.raises(coord_mod.UpdateFailed, match="not currently visible"):
+            await coord_esp._ensure_connected()
+        wait_mock.assert_awaited_once_with(
+            hass, "AA:BB:CC:DD:EE:FF", "AD1204U", "esp-living", 12.0
+        )
+
+        await coord_auto.async_shutdown()
+        await coord_esp.async_shutdown()
 
     asyncio.run(run())
