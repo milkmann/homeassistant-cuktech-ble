@@ -1,6 +1,6 @@
 const CARD_TAG = "cuktech-charger-card";
 const EDITOR_TAG = "cuktech-charger-card-editor";
-const CARD_VERSION = "1.2.2";
+const CARD_VERSION = "1.2.3";
 const LANG_ORDER = ["en", "ru", "uk"];
 const LANG_STORAGE_KEY = "cuktech_card_lang";
 
