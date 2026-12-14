@@ -128,6 +128,7 @@ One parent device (`CUKTECH 10 GaN Charger Ultra`) and four linked port sub-devi
 Go to **Settings → Devices & services → CUKTECH BLE → Configure**:
 
 - **Full-state refresh interval (default `30s`):** Fallback reconciliation poll when BLE push notifications are quiet.
+- **Minimum telemetry publish interval (default `3s`, `0` = instant):** Throttles frequent BLE power/voltage/current push updates (coarser writes to the Home Assistant database while always flushing the latest value at the end of the window). Port switches, plug/unplug, protocol, and settings changes still publish immediately.
 - **Idle release (default `300s`, `0` = stay connected):** Releases the BLE link after inactivity so the Mi Home app can connect if needed. Set to `0` if you want continuous 24/7 live telemetry and Wh limit monitoring.
 - **Connection timeout (default `15s`):** Timeout for BLE connect and MIoT handshake.
 - **Preferred Bluetooth adapter / ESPHome proxy:** Prefer a specific local adapter or ESPHome proxy (useful when a local adapter has a 5-connection limit), waiting up to the configured timeout before falling back to any available path.

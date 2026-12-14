@@ -922,3 +922,193 @@ def test_coordinator_ensure_connected_respects_preferred_proxy(
         await coord_esp.async_shutdown()
 
     asyncio.run(run())
+
+
+def _encode_port_notify(piid: int, voltage_v: float, current_a: float, *, status: int = 1, proto: int = 0x08) -> bytes:
+    """Build a minimal MIOT property-changed notification payload for one port."""
+    val = (
+        (status & 0xFF)
+        | ((proto & 0xFF) << 8)
+        | ((int(round(current_a * 10)) & 0xFF) << 16)
+        | ((int(round(voltage_v * 10)) & 0xFF) << 24)
+    )
+    body = bytes([1, 2]) + piid.to_bytes(2, "little") + bytes([0x04, 0x00]) + val.to_bytes(4, "little")
+    total_len = 5 + len(body)
+    header = (total_len | 0x2000).to_bytes(2, "little") + (1).to_bytes(2, "little") + b"\x04"
+    return header + body
+
+
+def test_telemetry_throttle_coalesces_and_flushes_trailing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coord_mod = _install_ha_stubs(monkeypatch)
+    AD1204UCoordinator = coord_mod.AD1204UCoordinator
+    PropertyValue = coord_mod.PropertyValue
+
+    async def run() -> None:
+        hass = SimpleNamespace(
+            loop=asyncio.get_running_loop(),
+            async_create_background_task=lambda coro, *, name=None: asyncio.create_task(
+                coro, name=name
+            ),
+        )
+        coord = AD1204UCoordinator(
+            hass,
+            config_entry=SimpleNamespace(entry_id="e1"),
+            address="AA:BB:CC:DD:EE:FF",
+            token=b"\x01" * 12,
+            name="AD1204U",
+            update_interval=30.0,
+            idle_release=0.0,
+            connection_timeout=5.0,
+            bluez_start_notify=False,
+            min_telemetry_interval=0.08,
+        )
+        session = object()
+        coord._session = session
+        coord._baseline_session = session
+        # Seed initial port state so subsequent updates are telemetry-only (same status & proto).
+        coord._property_values[(2, 1)] = PropertyValue(
+            siid=2,
+            piid=1,
+            status=0,
+            type_byte=0x04,
+            marker=0,
+            value=int.from_bytes(_encode_port_notify(1, 20.0, 1.0)[11:15], "little"),
+        )
+
+        published: list[float] = []
+        coord.async_set_updated_data = lambda snap: published.append(snap.ports["c1"].power_w)
+
+        # First telemetry change after baseline should publish immediately via call_soon.
+        coord._handle_notification(session, _encode_port_notify(1, 20.0, 2.0))
+        await asyncio.sleep(0.01)
+        assert published == [40.0]
+
+        # Rapid changes inside the 80ms window coalesce and flush only the latest value.
+        coord._handle_notification(session, _encode_port_notify(1, 20.0, 2.5))
+        coord._handle_notification(session, _encode_port_notify(1, 20.0, 3.0))
+        await asyncio.sleep(0.01)
+        assert published == [40.0]
+
+        await asyncio.sleep(0.11)
+        assert published == [40.0, 60.0]
+
+        await coord.async_shutdown()
+
+    asyncio.run(run())
+
+
+def test_telemetry_throttle_bypasses_for_discrete_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coord_mod = _install_ha_stubs(monkeypatch)
+    AD1204UCoordinator = coord_mod.AD1204UCoordinator
+    PropertyValue = coord_mod.PropertyValue
+
+    async def run() -> None:
+        hass = SimpleNamespace(
+            loop=asyncio.get_running_loop(),
+            async_create_background_task=lambda coro, *, name=None: asyncio.create_task(
+                coro, name=name
+            ),
+        )
+        coord = AD1204UCoordinator(
+            hass,
+            config_entry=SimpleNamespace(entry_id="e1"),
+            address="AA:BB:CC:DD:EE:FF",
+            token=b"\x01" * 12,
+            name="AD1204U",
+            update_interval=30.0,
+            idle_release=0.0,
+            connection_timeout=5.0,
+            bluez_start_notify=False,
+            min_telemetry_interval=1.0,
+        )
+        session = object()
+        coord._session = session
+        coord._baseline_session = session
+        coord._property_values[(2, 1)] = PropertyValue(
+            siid=2,
+            piid=1,
+            status=0,
+            type_byte=0x04,
+            marker=0,
+            value=int.from_bytes(_encode_port_notify(1, 20.0, 1.0)[11:15], "little"),
+        )
+        coord._last_publish_ts = coord_mod.time.monotonic()
+
+        published: list[tuple[bool, float]] = []
+        coord.async_set_updated_data = lambda snap: published.append(
+            (snap.ports["c1"].in_use, snap.ports["c1"].power_w)
+        )
+
+        # Telemetry-only update queues delayed publish.
+        coord._handle_notification(session, _encode_port_notify(1, 20.0, 2.0))
+        assert coord._notification_publish_handle is not None
+        assert published == []
+
+        # Discrete change (unplugged -> status=0, proto=0) cancels timer and publishes immediately.
+        coord._handle_notification(
+            session, _encode_port_notify(1, 0.0, 0.0, status=0, proto=0)
+        )
+        assert coord._notification_publish_handle is None
+        await asyncio.sleep(0.01)
+        assert published == [(False, 0.0)]
+
+        await coord.async_shutdown()
+
+    asyncio.run(run())
+
+
+def test_telemetry_throttle_zero_publishes_immediately(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coord_mod = _install_ha_stubs(monkeypatch)
+    AD1204UCoordinator = coord_mod.AD1204UCoordinator
+    PropertyValue = coord_mod.PropertyValue
+
+    async def run() -> None:
+        hass = SimpleNamespace(
+            loop=asyncio.get_running_loop(),
+            async_create_background_task=lambda coro, *, name=None: asyncio.create_task(
+                coro, name=name
+            ),
+        )
+        coord = AD1204UCoordinator(
+            hass,
+            config_entry=SimpleNamespace(entry_id="e1"),
+            address="AA:BB:CC:DD:EE:FF",
+            token=b"\x01" * 12,
+            name="AD1204U",
+            update_interval=30.0,
+            idle_release=0.0,
+            connection_timeout=5.0,
+            bluez_start_notify=False,
+            min_telemetry_interval=0.0,
+        )
+        session = object()
+        coord._session = session
+        coord._baseline_session = session
+        coord._property_values[(2, 1)] = PropertyValue(
+            siid=2,
+            piid=1,
+            status=0,
+            type_byte=0x04,
+            marker=0,
+            value=int.from_bytes(_encode_port_notify(1, 20.0, 1.0)[11:15], "little"),
+        )
+        coord._last_publish_ts = coord_mod.time.monotonic()
+
+        published: list[float] = []
+        coord.async_set_updated_data = lambda snap: published.append(snap.ports["c1"].power_w)
+
+        coord._handle_notification(session, _encode_port_notify(1, 20.0, 2.0))
+        assert coord._notification_publish_handle is None
+        await asyncio.sleep(0.01)
+        assert published == [40.0]
+
+        await coord.async_shutdown()
+
+    asyncio.run(run())
+

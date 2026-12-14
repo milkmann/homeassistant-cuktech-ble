@@ -21,6 +21,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
+    DEFAULT_MIN_TELEMETRY_INTERVAL,
     DEFAULT_PREFERRED_PROXY_TIMEOUT,
     NO_PREFERRED_PROXY,
     WRITE_CONFIRM_TIMEOUT,
@@ -107,6 +108,7 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         restore_ports_on_reconnect: bool = False,
         preferred_proxy: str = NO_PREFERRED_PROXY,
         preferred_proxy_timeout: float = DEFAULT_PREFERRED_PROXY_TIMEOUT,
+        min_telemetry_interval: float = DEFAULT_MIN_TELEMETRY_INTERVAL,
     ) -> None:
         super().__init__(
             hass,
@@ -137,6 +139,9 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         self._pending_notification_values: dict[tuple[int, int], PropertyValue] = {}
         self._baseline_session: MiSession | None = None
         self._notification_publish_pending = False
+        self._notification_publish_handle: asyncio.TimerHandle | None = None
+        self._min_telemetry_interval = max(0.0, float(min_telemetry_interval))
+        self._last_publish_ts = 0.0
         self._restore_ports_on_reconnect = restore_ports_on_reconnect
         self._desired_port_ctl: int | None = None
         self._needs_port_restore = False
@@ -295,7 +300,7 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         _LOGGER.debug("AD1204U %s disconnected unexpectedly", self.address)
         self._connection_generation += 1
         self._baseline_session = None
-        self._notification_publish_pending = False
+        self._cancel_notification_publish()
         self.async_set_update_error(BleakError("Device disconnected unexpectedly"))
         if self._disconnect_task is not None and not self._disconnect_task.done():
             return
@@ -317,7 +322,7 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         _LOGGER.debug("AD1204U %s MIOT session failed: %s", self.address, error)
         self._connection_generation += 1
         self._baseline_session = None
-        self._notification_publish_pending = False
+        self._cancel_notification_publish()
         self.async_set_update_error(error)
         if self._disconnect_task is not None and not self._disconnect_task.done():
             return
@@ -343,6 +348,7 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         if unsub_bt is not None:
             unsub_bt()
 
+        self._cancel_notification_publish()
         await self.async_save_energy_state()
         await super().async_shutdown()
 
@@ -604,7 +610,7 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         self._property_values.clear()
         self._pending_notification_values.clear()
         self._baseline_session = None
-        self._notification_publish_pending = False
+        self._cancel_notification_publish()
         reconcile_keys = getattr(self, "_reconcile_keys", None)
         if reconcile_keys is not None:
             reconcile_keys.clear()
@@ -772,6 +778,7 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
                 self._property_values.update(values)
                 if self._baseline_session is None:
                     self._baseline_session = session
+                self._last_publish_ts = time.monotonic()
                 self.async_set_updated_data(
                     self._apply_energy_tracking(_build_snapshot(self._property_values))
                 )
@@ -849,6 +856,7 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
                 )
             if self._baseline_session is None:
                 self._baseline_session = session
+            self._last_publish_ts = time.monotonic()
             self.async_set_updated_data(
                 self._apply_energy_tracking(_build_snapshot(self._property_values))
             )
@@ -1034,7 +1042,30 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
                 await self._disconnect()
                 raise UpdateFailed(f"{type(exc).__name__}: {exc}") from exc
 
+        self._last_publish_ts = time.monotonic()
         return self._apply_energy_tracking(_build_snapshot(values))
+
+    def _cancel_notification_publish(self) -> None:
+        """Cancel any queued or throttled notification publish callback."""
+        handle = getattr(self, "_notification_publish_handle", None)
+        self._notification_publish_handle = None
+        if handle is not None:
+            handle.cancel()
+        self._notification_publish_pending = False
+
+    @staticmethod
+    def _is_telemetry_only_change(
+        prev: PropertyValue | None, curr: PropertyValue
+    ) -> bool:
+        """Return True if a port update changed only voltage/current."""
+        return (
+            curr.siid == 2
+            and curr.piid in PIID_TO_PORT
+            and prev is not None
+            and isinstance(prev.value, int)
+            and isinstance(curr.value, int)
+            and (prev.value & 0xFFFF) == (curr.value & 0xFFFF)
+        )
 
     def _handle_notification(
         self, session: MiSession | None, plaintext: bytes
@@ -1048,27 +1079,51 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
             return
 
         changed = False
+        immediate = False
         for item in items:
             if item.status != 0:
                 continue
             self._pending_notification_values[item.key] = item
-            if self._property_values.get(item.key) != item:
+            prev = self._property_values.get(item.key)
+            if prev != item:
                 self._property_values[item.key] = item
                 changed = True
+                if not self._is_telemetry_only_change(prev, item):
+                    immediate = True
 
-        if (
-            not changed
-            or self._baseline_session is not session
-            or self._notification_publish_pending
-        ):
+        if not changed or self._baseline_session is not session:
             return
+
+        min_interval = getattr(self, "_min_telemetry_interval", 0.0)
+        if immediate or min_interval <= 0.0:
+            if getattr(self, "_notification_publish_handle", None) is not None:
+                self._cancel_notification_publish()
+            if self._notification_publish_pending:
+                return
+            self._notification_publish_pending = True
+            self.hass.loop.call_soon(self._publish_notification_update, session)
+            return
+
+        if self._notification_publish_pending:
+            return
+
+        remaining = min_interval - (
+            time.monotonic() - getattr(self, "_last_publish_ts", 0.0)
+        )
         self._notification_publish_pending = True
-        self.hass.loop.call_soon(self._publish_notification_update, session)
+        if remaining <= 0.0:
+            self.hass.loop.call_soon(self._publish_notification_update, session)
+        else:
+            self._notification_publish_handle = self.hass.loop.call_later(
+                remaining, self._publish_notification_update, session
+            )
 
     def _publish_notification_update(self, session: MiSession) -> None:
         self._notification_publish_pending = False
+        self._notification_publish_handle = None
         if self._session is not session or self._baseline_session is not session:
             return
+        self._last_publish_ts = time.monotonic()
         self.async_set_updated_data(
             self._apply_energy_tracking(_build_snapshot(self._property_values))
         )

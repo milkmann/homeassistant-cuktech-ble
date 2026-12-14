@@ -20,6 +20,7 @@ from .const import (
     CONF_CONNECTION_TIMEOUT,
     CONF_IDLE_RELEASE,
     CONF_LOCAL_NAME,
+    CONF_MIN_TELEMETRY_INTERVAL,
     CONF_PREFERRED_PROXY,
     CONF_PREFERRED_PROXY_TIMEOUT,
     CONF_RESTORE_PORTS_ON_RECONNECT,
@@ -27,6 +28,7 @@ from .const import (
     DEFAULT_CONNECTION_TIMEOUT,
     DEFAULT_DEVICE_NAME,
     DEFAULT_IDLE_RELEASE,
+    DEFAULT_MIN_TELEMETRY_INTERVAL,
     DEFAULT_PREFERRED_PROXY_TIMEOUT,
     DEFAULT_RESTORE_PORTS_ON_RECONNECT,
     DEFAULT_UPDATE_PERIOD,
@@ -57,7 +59,7 @@ CARD_FILENAMES: tuple[str, ...] = (
     "cuktech-charger-card-calm.js",
     "cuktech-charger-card-minimal.js",
 )
-CARD_VERSION = "1.2.3"
+CARD_VERSION = "1.2.4"
 _FRONTEND_REGISTERED_KEY = f"{DOMAIN}_frontend_registered"
 
 
@@ -146,6 +148,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: AD1204UConfigEntry) -> b
             options.get(
                 CONF_PREFERRED_PROXY_TIMEOUT,
                 DEFAULT_PREFERRED_PROXY_TIMEOUT,
+            )
+        ),
+        min_telemetry_interval=float(
+            options.get(
+                CONF_MIN_TELEMETRY_INTERVAL,
+                DEFAULT_MIN_TELEMETRY_INTERVAL,
             )
         ),
     )
