@@ -59,7 +59,7 @@ CARD_FILENAMES: tuple[str, ...] = (
     "cuktech-charger-card-calm.js",
     "cuktech-charger-card-minimal.js",
 )
-CARD_VERSION = "1.2.4"
+CARD_VERSION = "1.2.5"
 _FRONTEND_REGISTERED_KEY = f"{DOMAIN}_frontend_registered"
 
 

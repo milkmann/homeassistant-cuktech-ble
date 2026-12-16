@@ -791,78 +791,84 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
         items: tuple[tuple[int, int, int | bool, bool, bool], ...],
     ) -> None:
         async with self._lock:
-            try:
-                session = await self._ensure_connected()
-                client = self._client
-                generation = self._connection_generation
-                if client is None:
-                    raise UpdateFailed("BLE connection disappeared before set")
-                try:
-                    if len(items) == 1:
-                        siid, piid, value, u16, u32 = items[0]
-                        if u16:
-                            await set_property(
-                                session,
-                                siid,
-                                piid,
-                                value,
-                                u16=True,
-                                timeout=WRITE_RESPONSE_GRACE,
-                            )
-                        else:
-                            await set_property(
-                                session,
-                                siid,
-                                piid,
-                                value,
-                                u32=u32,
-                                timeout=WRITE_RESPONSE_GRACE,
-                            )
-                    else:
-                        await set_properties(
-                            session, items, timeout=WRITE_RESPONSE_GRACE
-                        )
-                except MiSessionTimeout:
-                    _LOGGER.debug(
-                        "%s set_properties transport acknowledged without an "
-                        "application response; reconciling asynchronously",
-                        self.address,
-                    )
-                if (
-                    self._connection_generation != generation
-                    or self._session is not session
-                    or self._client is not client
-                    or not client.is_connected
-                ):
-                    raise UpdateFailed("BLE connection changed during set")
-            except UpdateFailed:
-                await self._disconnect()
-                raise
-            except MiAuthInvalidTokenError as exc:
-                await self._disconnect()
-                raise ConfigEntryAuthFailed(
-                    "The charger rejected the configured BLE token"
-                ) from exc
-            except BleakError as exc:
-                await self._disconnect()
-                raise UpdateFailed(f"BLE error on set: {exc}") from exc
-            except Exception as exc:
-                await self._disconnect()
-                raise UpdateFailed(f"set_property failed: {exc}") from exc
+            await self._async_set_properties_locked(items)
 
-            for siid, piid, value, u16, u32 in items:
-                self._property_values[(siid, piid)] = self._optimistic_property_value(
-                    siid, piid, value, u16=u16, u32=u32
+    async def _async_set_properties_locked(
+        self,
+        items: tuple[tuple[int, int, int | bool, bool, bool], ...],
+    ) -> None:
+        try:
+            session = await self._ensure_connected()
+            client = self._client
+            generation = self._connection_generation
+            if client is None:
+                raise UpdateFailed("BLE connection disappeared before set")
+            try:
+                if len(items) == 1:
+                    siid, piid, value, u16, u32 = items[0]
+                    if u16:
+                        await set_property(
+                            session,
+                            siid,
+                            piid,
+                            value,
+                            u16=True,
+                            timeout=WRITE_RESPONSE_GRACE,
+                        )
+                    else:
+                        await set_property(
+                            session,
+                            siid,
+                            piid,
+                            value,
+                            u32=u32,
+                            timeout=WRITE_RESPONSE_GRACE,
+                        )
+                else:
+                    await set_properties(
+                        session, items, timeout=WRITE_RESPONSE_GRACE
+                    )
+            except MiSessionTimeout:
+                _LOGGER.debug(
+                    "%s set_properties transport acknowledged without an "
+                    "application response; reconciling asynchronously",
+                    self.address,
                 )
-            if self._baseline_session is None:
-                self._baseline_session = session
-            self._last_publish_ts = time.monotonic()
-            self.async_set_updated_data(
-                self._apply_energy_tracking(_build_snapshot(self._property_values))
+            if (
+                self._connection_generation != generation
+                or self._session is not session
+                or self._client is not client
+                or not client.is_connected
+            ):
+                raise UpdateFailed("BLE connection changed during set")
+        except UpdateFailed:
+            await self._disconnect()
+            raise
+        except MiAuthInvalidTokenError as exc:
+            await self._disconnect()
+            raise ConfigEntryAuthFailed(
+                "The charger rejected the configured BLE token"
+            ) from exc
+        except BleakError as exc:
+            await self._disconnect()
+            raise UpdateFailed(f"BLE error on set: {exc}") from exc
+        except Exception as exc:
+            await self._disconnect()
+            raise UpdateFailed(f"set_property failed: {exc}") from exc
+
+        for siid, piid, value, u16, u32 in items:
+            self._property_values[(siid, piid)] = self._optimistic_property_value(
+                siid, piid, value, u16=u16, u32=u32
             )
-            if self._client is not None:
-                self._arm_idle_release(self._client)
-            self._schedule_reconcile((siid, piid) for siid, piid, *_ in items)
+        if self._baseline_session is None:
+            self._baseline_session = session
+        self._last_publish_ts = time.monotonic()
+        self.async_set_updated_data(
+            self._apply_energy_tracking(_build_snapshot(self._property_values))
+        )
+        if self._client is not None:
+            self._arm_idle_release(self._client)
+        self._schedule_reconcile((siid, piid) for siid, piid, *_ in items)
 
     async def async_factory_reset(self) -> None:
         """Invoke MIOT factory reset action (siid=2, aiid=1) and schedule refresh."""
@@ -911,53 +917,74 @@ class AD1204UCoordinator(DataUpdateCoordinator[AD1204UData]):
 
     async def async_set_port_power(self, port: str, enabled: bool) -> None:
         bit = PORT_BIT_INDEX[port]
-        current = self.data.port_ctl if self.data and self.data.port_ctl is not None else 0x0F
-        new_val = (current | (1 << bit)) if enabled else (current & ~(1 << bit))
-        await self.async_set_property(2, 0x0010, new_val)
-        self._desired_port_ctl = new_val & 0x0F
-        self._needs_port_restore = False
-        await self.async_save_energy_state()
+        save_needed = False
+        async with self._lock:
+            has_current = self.data is not None and self.data.port_ctl is not None
+            current = self.data.port_ctl if has_current else 0x0F
+            new_val = (current | (1 << bit)) if enabled else (current & ~(1 << bit))
+            if not (has_current and new_val == current):
+                await self._async_set_properties_locked(
+                    ((2, 0x0010, new_val, False, False),)
+                )
+                save_needed = True
+            desired = new_val & 0x0F
+            if getattr(self, "_desired_port_ctl", None) != desired or getattr(
+                self, "_needs_port_restore", False
+            ):
+                save_needed = True
+            self._desired_port_ctl = desired
+            self._needs_port_restore = False
+        if save_needed:
+            await self.async_save_energy_state()
 
     async def async_set_protocol_gate(self, gate: str, enabled: bool) -> None:
         """Toggle one global protocol gate bit in PIID 7 (protocol_ctl)."""
         if gate not in PROTOCOL_CTRL_BITS:
             raise ValueError(f"unknown protocol gate {gate!r}")
         bit = PROTOCOL_CTRL_BITS[gate]
-        current = (
-            self.data.protocol_ctl
-            if self.data is not None and self.data.protocol_ctl is not None
-            else 0b111
-        )
-        new_val = (current | (1 << bit)) if enabled else (current & ~(1 << bit))
-        await self.async_set_property(2, 0x0007, new_val)
+        async with self._lock:
+            has_current = self.data is not None and self.data.protocol_ctl is not None
+            current = self.data.protocol_ctl if has_current else 0b111
+            new_val = (current | (1 << bit)) if enabled else (current & ~(1 << bit))
+            if has_current and new_val == current:
+                return
+            await self._async_set_properties_locked(
+                ((2, 0x0007, new_val, False, False),)
+            )
 
     async def async_set_protocol_bit(self, bit: int, enabled: bool) -> None:
-        if self.data is None or self.data.protocol_ctl_extend is None:
-            raise UpdateFailed("Protocol state not loaded yet")
-        current = self.data.protocol_ctl_extend
-        new_val = (current | (1 << bit)) if enabled else (current & ~(1 << bit))
-        new_val |= PROTOCOL_CTL_KEEP_MASK
-        await self.async_set_property(2, 0x0015, new_val, u32=True)
+        async with self._lock:
+            if self.data is None or self.data.protocol_ctl_extend is None:
+                raise UpdateFailed("Protocol state not loaded yet")
+            current = self.data.protocol_ctl_extend
+            new_val = (current | (1 << bit)) if enabled else (current & ~(1 << bit))
+            new_val |= PROTOCOL_CTL_KEEP_MASK
+            if new_val == current:
+                return
+            await self._async_set_properties_locked(
+                ((2, 0x0015, new_val, False, True),)
+            )
 
     async def async_set_countdown(self, port: str, minutes: int) -> None:
         bit = PORT_BIT_INDEX[port]
         piid = PORT_COUNTDOWN_PIID[port]
         minutes_clamped = max(0, min(1439, int(minutes)))
-        mask = (
-            self.data.countdown_enable
-            if self.data is not None and self.data.countdown_enable is not None
-            else 0
-        )
-        if minutes_clamped > 0:
-            mask |= 1 << bit
-        else:
-            mask &= ~(1 << bit)
-        await self.async_set_properties(
-            (
-                (2, COUNTDOWN_ENABLE_PIID, mask, False, False),
-                (2, piid, minutes_clamped, True, False),
+        async with self._lock:
+            mask = (
+                self.data.countdown_enable
+                if self.data is not None and self.data.countdown_enable is not None
+                else 0
             )
-        )
+            if minutes_clamped > 0:
+                mask |= 1 << bit
+            else:
+                mask &= ~(1 << bit)
+            await self._async_set_properties_locked(
+                (
+                    (2, COUNTDOWN_ENABLE_PIID, mask, False, False),
+                    (2, piid, minutes_clamped, True, False),
+                )
+            )
 
     async def _async_update_data(self) -> AD1204UData:
         async with self._lock:

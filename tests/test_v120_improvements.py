@@ -1112,3 +1112,71 @@ def test_telemetry_throttle_zero_publishes_immediately(
 
     asyncio.run(run())
 
+
+def test_concurrent_set_port_power_preserves_all_bits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent turn_on for all 4 ports must not overwrite each other's bits."""
+    coord_mod = _install_ha_stubs(monkeypatch)
+    AD1204UCoordinator = coord_mod.AD1204UCoordinator
+    AD1204UData = coord_mod.AD1204UData
+    PropertyValue = coord_mod.PropertyValue
+
+    async def run() -> None:
+        hass = SimpleNamespace(
+            loop=asyncio.get_running_loop(),
+            async_create_background_task=lambda coro, *, name=None: asyncio.create_task(
+                coro, name=name
+            ),
+        )
+        coord = AD1204UCoordinator(
+            hass,
+            config_entry=SimpleNamespace(entry_id="e1"),
+            address="AA:BB:CC:DD:EE:FF",
+            token=b"\x01" * 12,
+            name="AD1204U",
+            update_interval=30.0,
+            idle_release=0.0,
+            connection_timeout=5.0,
+            bluez_start_notify=False,
+        )
+        session = object()
+        client = SimpleNamespace(is_connected=True, disconnect=AsyncMock())
+        coord._session = session
+        coord._baseline_session = session
+        coord._client = client
+        coord._ensure_connected = AsyncMock(return_value=session)
+        coord._schedule_reconcile = lambda *_a, **_kw: None
+
+        # Start with C1=off, C2=on, C3=off, A=on (0b1010 = 0x0A).
+        coord._property_values[(2, 0x10)] = PropertyValue(
+            siid=2, piid=0x10, status=0, type_byte=0x01, marker=0, value=0x0A
+        )
+        coord.data = AD1204UData(port_ctl=0x0A)
+
+        writes: list[int] = []
+
+        async def fake_set_property(_session, _siid, _piid, value, **_kw) -> None:
+            # Yield control so all 4 concurrent tasks contend on the lock.
+            await asyncio.sleep(0.01)
+            writes.append(int(value))
+
+        monkeypatch.setattr(coord_mod, "set_property", fake_set_property)
+
+        await asyncio.gather(
+            coord.async_set_port_power("c1", True),
+            coord.async_set_port_power("c2", True),
+            coord.async_set_port_power("c3", True),
+            coord.async_set_port_power("a", True),
+        )
+
+        # C2 and A were already ON -> skipped; only C1 and C3 wrote, ending at 0x0F.
+        assert coord.data.port_ctl == 0x0F
+        assert coord._desired_port_ctl == 0x0F
+        assert len(writes) == 2
+        assert writes[-1] == 0x0F
+
+        await coord.async_shutdown()
+
+    asyncio.run(run())
+
