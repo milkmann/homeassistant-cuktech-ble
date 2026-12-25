@@ -1,6 +1,6 @@
 const CARD_TAG = "cuktech-charger-card-minimal";
 const EDITOR_TAG = "cuktech-charger-card-minimal-editor";
-const CARD_VERSION = "1.3.2";
+const CARD_VERSION = "1.3.3";
 const LANG_ORDER = ["en", "ru", "uk"];
 const LANG_STORAGE_KEY = "cuktech_card_minimal_lang";
 
@@ -1403,6 +1403,24 @@ class CuktechChargerCardMinimal extends HTMLElement {
     this._swipeStartX = null;
     this._swipeStartY = null;
     this._suppressClick = false;
+    this._onLocationChanged = this._handleLocationPopupCleanup.bind(this);
+  }
+
+  connectedCallback() {
+    window.addEventListener("location-changed", this._onLocationChanged);
+    window.addEventListener("popstate", this._onLocationChanged);
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener("location-changed", this._onLocationChanged);
+    window.removeEventListener("popstate", this._onLocationChanged);
+  }
+
+  _handleLocationPopupCleanup() {
+    if (!this._navigatingToDevice) return;
+    setTimeout(() => {
+      this._fireBrowserMod("close_popup");
+    }, 60);
   }
 
   static getConfigElement() {
@@ -1602,6 +1620,46 @@ class CuktechChargerCardMinimal extends HTMLElement {
     window.dispatchEvent(new Event("location-changed"));
   }
 
+  _fireBrowserMod(command, extra = {}) {
+    this.dispatchEvent(
+      new CustomEvent("browser_mod", {
+        bubbles: true,
+        composed: true,
+        detail: { browser_mod_command: command, ...extra },
+      })
+    );
+    this.dispatchEvent(
+      new CustomEvent("ll-custom", {
+        bubbles: true,
+        composed: true,
+        detail: { browser_mod: { service: `browser_mod.${command}`, data: extra } },
+      })
+    );
+  }
+
+  async _closeBrowserModPopups() {
+    this._fireBrowserMod("close_popup");
+
+    if (this._hass?.services?.browser_mod?.close_popup) {
+      try {
+        await this._hass.callService("browser_mod", "close_popup", {});
+      } catch (_) {
+        // ignore service errors
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    this._fireBrowserMod("close_popup");
+
+    window.dispatchEvent(
+      new CustomEvent("hass-more-info", {
+        bubbles: true,
+        composed: true,
+        detail: { entityId: null },
+      })
+    );
+  }
+
   _findDeviceId(entityIds) {
     if (!this._hass?.entities) return null;
     for (const eid of entityIds) {
@@ -1612,7 +1670,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
     return null;
   }
 
-  _openDevicePage(portKey) {
+  async _openDevicePage(portKey) {
     const prefix = this._resolvePrefix();
     const deviceId = this._findDeviceId([
       this._entityId("sensor", `${portKey}_power`, prefix),
@@ -1622,7 +1680,21 @@ class CuktechChargerCardMinimal extends HTMLElement {
       this._portSwitchEntity(portKey, prefix),
       this._entityId("sensor", "total_power", prefix),
     ]);
-    this._navigate(deviceId ? `/config/devices/device/${deviceId}` : "/config/devices");
+    const target = deviceId ? `/config/devices/device/${deviceId}` : "/config/devices";
+
+    this._navigatingToDevice = true;
+    await this._closeBrowserModPopups();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+
+    this._navigate(target);
+
+    setTimeout(() => {
+      this._fireBrowserMod("close_popup");
+    }, 200);
+
+    setTimeout(() => {
+      this._navigatingToDevice = false;
+    }, 1200);
   }
 
   _callService(domain, service, data) {
@@ -1964,6 +2036,7 @@ class CuktechChargerCardMinimal extends HTMLElement {
 
     root.querySelectorAll("[data-port-link]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
+        e.preventDefault();
         e.stopPropagation();
         const port = btn.getAttribute("data-port-link");
         if (port) this._openDevicePage(port);
